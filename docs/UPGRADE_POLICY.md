@@ -9,14 +9,14 @@ automatic production update.
 
 ## 1. Current Baseline and Boundaries
 
-The **0.2.6** release supports Windows x64 ZCode
-**4.0.0** connecting to CentOS 7 x86-64 / kernel 3.10 / Bash SSH, using Source
-Server **4.0.0**. Each earlier tool release pins one earlier ZCode version; the
+The **0.2.7** release supports Windows x64 ZCode
+**4.1.2** connecting to CentOS 7 x86-64 / kernel 3.10 / Bash SSH, using Source
+Server **4.1.2**. Each earlier tool release pins one earlier ZCode version; the
 [README version table](../README.md#documentation-and-previous-versions) maps
 them, and the historical fixed `server/node` layout uses **0.1.x**. Supported
 identities and evidence are recorded in each release's
 [compatibility.json](../compatibility.json) and
-[version-specific validation record](ZCODE_4_0_0_COMPATIBILITY.md). Do not claim
+[version-specific validation record](ZCODE_4_1_2_COMPATIBILITY.md). Do not claim
 support for an arbitrary version range.
 
 Keep installation under an ordinary user account, with a private runtime and a
@@ -230,11 +230,11 @@ verify, readiness, and desktop connectivity.
 
 ## 7. User Deployment and Recovery
 
-The verified stable upgrade source for `0.2.6` is tool `0.2.5` with ZCode
-3.19.1. Local, unpublished candidate builds (such as `0.2.6-rc.1`) for
-ZCode 4.0.0 also require repair to refresh the tool-versioned state and
+The verified stable upgrade source for `0.2.7` is tool `0.2.6` with ZCode
+4.0.0. Local, unpublished candidate builds (such as `0.2.7-rc.1`) for
+ZCode 4.1.2 also require repair to refresh the tool-versioned state and
 support files. This keeps the same server version; it is not a server downgrade.
-See the [4.0.0 validation record](ZCODE_4_0_0_COMPATIBILITY.md) for results.
+See the [4.1.2 validation record](ZCODE_4_1_2_COMPATIBILITY.md) for results.
 The `0.1.x` installation model requires its separate
 [legacy guide](LEGACY.md); this release does not claim a direct legacy upgrade.
 
