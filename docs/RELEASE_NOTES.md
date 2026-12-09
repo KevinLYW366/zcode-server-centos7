@@ -3,12 +3,12 @@
      a visible line break. Keep every paragraph on a single long line so links
      and sentences do not break mid-paragraph. -->
 
-Windows x64 ZCode 4.1.2 over SSH to CentOS 7 x86-64, with the bundled private runtime. No root access is required; the Windows client stays unchanged.
+Windows x64 ZCode 4.2.0 over SSH to CentOS 7 x86-64, with the bundled private runtime. No root access is required; the Windows client stays unchanged.
 
-Download `zcode-server-centos7-0.2.7-zcode-4.1.2-x86_64.tar.gz` (+ `.sha256`) and follow the [installation guide](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.7/README.md#quick-start).
+Download `zcode-server-centos7-0.2.8-zcode-4.2.0-x86_64.tar.gz` (+ `.sha256`) and follow the [installation guide](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.8/README.md#quick-start).
 
-Upgrading from 0.2.6 / ZCode 4.0.0: finish remote tasks, disconnect the desktop, then run `source-server repair --archive <official 4.1.2 archive>`, `verify`, and `status --json` with this tool. Reconnect from Windows 4.1.2 only after status reports `"ready": true`.
+Upgrading from 0.2.7 / ZCode 4.1.2: finish remote tasks, disconnect the desktop, then run `source-server repair --archive <official 4.2.0 archive>`, `verify`, and `status --json` with this tool. Reconnect from Windows 4.2.0 only after status reports `"ready": true`.
 
-Desktop acceptance was confirmed by the user on 2026-12-02. Details: [validation record](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.7/docs/ZCODE_4_1_2_COMPATIBILITY.md) · [upgrade policy](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.7/docs/UPGRADE_POLICY.md).
+Desktop acceptance was confirmed by the user on 2026-12-09. Details: [validation record](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.8/docs/ZCODE_4_2_0_COMPATIBILITY.md) · [upgrade policy](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.8/docs/UPGRADE_POLICY.md).
 
 Other clients: find your ZCode version under [previous releases](https://github.com/KevinLYW366/zcode-server-centos7/releases), where each release is titled with the ZCode version it supports. The legacy fixed layout (`0.1.x`) uses [v0.1.0](https://github.com/KevinLYW366/zcode-server-centos7/releases/tag/v0.1.0).
