@@ -27,9 +27,12 @@ def main():
     parser.add_argument("--cli", default=str(ROOT / "bin/zcode-centos7"))
     parser.add_argument("--previous-cli", help="Optional older helper for a real cross-version upgrade")
     parser.add_argument("--previous-archive")
+    parser.add_argument("--repair-cli", help="Optional earlier helper for a same-version maintenance repair")
     args = parser.parse_args()
     if bool(args.previous_cli) != bool(args.previous_archive):
         parser.error("--previous-cli and --previous-archive must be provided together")
+    if args.repair_cli and (args.previous_cli or args.previous_archive):
+        parser.error("--repair-cli cannot be combined with --previous-cli")
     temporary = Path(tempfile.mkdtemp(prefix="zcode-source-e2e."))
     home = temporary / "home"
     home.mkdir()
@@ -76,6 +79,13 @@ def main():
             previous_state = (zroot / "centos7-runtime/source-server/state.json").read_bytes()
             previous_profile = (home / ".bashrc").read_bytes()
             previous_version = json.loads(previous_current.decode())["version"]
+        if args.repair_cli:
+            # A maintenance release keeps the server version; repair only
+            # refreshes the versioned state and support files.
+            call("install", "--archive", archive, executable=args.repair_cli)
+            call("verify", "--handshake", executable=args.repair_cli)
+            repair_current = (zroot / "server/current.json").read_bytes()
+            repair_version = json.loads(repair_current.decode())["version"]
         prepared = json.loads(call("prepare", "--archive", archive))
         print("Prepared verified compatible archive", flush=True)
         again = json.loads(call("prepare", "--archive", archive))
@@ -108,9 +118,22 @@ def main():
             assert (home / ".bashrc").read_bytes() == previous_profile
             call("verify", "--handshake", executable=args.previous_cli)
             print("Cross-version activation fault restored {} and its compatibility hook".format(previous_version), flush=True)
+        elif args.repair_cli:
+            assert prepared["zcode_version"] == repair_version
+            assert (zroot / "server/current.json").read_bytes() == repair_current
         else:
             assert not (zroot / "server/current.json").exists()
-        installed = json.loads(call("install", "--archive", archive))
+        installed = json.loads(call("repair" if args.repair_cli else "install", "--archive", archive))
+        if args.repair_cli:
+            tool_version = subprocess.check_output([str(Path(args.cli).resolve()), "--version"]).decode().split()[1]
+            work = zroot / "centos7-runtime/source-server"
+            state = json.loads((work / "state.json").read_text())
+            assert state["tool_version"] == tool_version and state["zcode_version"] == repair_version
+            assert (work / "support/ssh_probe.sh").read_bytes() == (ROOT / "src/ssh_probe.sh").read_bytes()
+            assert (work / "ssh-probe-hook.bash").read_bytes() == (ROOT / "src/ssh_probe_hook.bash").read_bytes()
+            call("verify", "--handshake")
+            assert assert_active(zroot)["version"] == installed["zcode_version"]
+            print("Same-version repair with tool {} refreshed the state and support files".format(tool_version), flush=True)
         if args.previous_cli:
             call("verify", "--handshake")
             assert assert_active(zroot)["version"] == installed["zcode_version"]
