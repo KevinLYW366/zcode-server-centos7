@@ -302,7 +302,7 @@ class SourceServer:
                 shutil.rmtree(str(temporary))
 
     def verify_record(self, record, programs=True):
-        require(digest(HERE / "probe-3.16.2.sh") == self.meta["probe_sha256"], "Probe fixture checksum mismatch")
+        require(digest(HERE / "ssh_probe.sh") == self.meta["probe_sha256"], "Probe fixture checksum mismatch")
         require(record["schema_version"] == 1 and record["zcode_root"] == str(self.root)
                 and record["zcode_version"] == self.release["version"]
                 and record["official_sha256"] == self.release["sha256"]
@@ -340,8 +340,8 @@ class SourceServer:
         require(self.root.name == ".zcode", "SSH probe requires a .zcode root under the SSH HOME")
         support = self.work / "support"
         support.mkdir(exist_ok=True)
-        for source in (HERE / "source_server.py", HERE / "probe-3.16.2.sh", METADATA):
-            if source.name == "probe-3.16.2.sh":
+        for source in (HERE / "source_server.py", HERE / "ssh_probe.sh", METADATA):
+            if source.name == "ssh_probe.sh":
                 require(digest(source) == self.meta["probe_sha256"], "Probe fixture checksum mismatch")
             atomic_write(support / source.name, source.read_bytes())
         hook = self.work / "ssh-probe-hook.bash"

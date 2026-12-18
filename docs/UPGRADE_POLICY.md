@@ -31,7 +31,7 @@ Review these assumptions in the current implementation:
 - The exact patch targets are Node, bfs, and ugrep. Inspect all ELF files and
   actual startup dependencies in a new release; do not recursively patch the
   entire directory.
-- `src/probe-3.16.2.sh` and its `/bin/sh -c` wrapper require exact matching of
+- `src/ssh_probe.sh` and its `/bin/sh -c` wrapper require exact matching of
   the complete command. The probe contains no client version.
 - The Windows 3.16.3 Host bundle has not been independently inspected. Desktop
   acceptance and byte-identical Host bundles are separate kinds of evidence.

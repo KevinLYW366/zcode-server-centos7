@@ -119,7 +119,7 @@ def check_lifecycle(home, zroot, args, archive, installed, call, owned_processes
             break
         time.sleep(.1)
     assert not owned_processes(), "Temporary server processes survived crash injection"
-    probe_path = helper_path.parent / "probe-3.16.2.sh"
+    probe_path = helper_path.parent / "ssh_probe.sh"
     with ssh_session(home) as ssh:
         assert "__ZCODE_PROBE_LIBC__\nglibc 2.44\n" in ssh(client_exec_command(probe_path.read_text().rstrip("\n")))
         launcher = zroot / "server/bin/zcode"

@@ -81,11 +81,11 @@
   "limitations": [
     "Pin the desktop to ZCode 4.2.1; the probe contains no client version.",
     "Preinstall and update using the remote helper, not the desktop installer.",
-    "The retained exact 3.16.2 probe fixture matches the previously supported command; the Windows 4.2.1 Host bundle has not been independently inspected.",
+    "The SSH probe fixture is the exact command built by the official ZCode 4.2.1 desktop bundle, extracted from the Linux x64 desktop package; the Windows 4.2.1 package has not been independently inspected.",
     "Other ZCode versions need their matching earlier tool release: each 0.2.x release is titled with the ZCode version it supports, and the README maps versions to releases.",
     "Host reboot was not tested and was explicitly excluded by the user; no reboot recovery guarantee is claimed."
   ],
-  "probe_sha256": "f12e15e195c521c661b3aadc8ce0fac3a721489f06a35f7014bc0d45cd07c242",
+  "probe_sha256": "55e3c6965316d7ad564f984ad44c0b2fa89bc1026d2c1182d4bd6d6d38d6ead1",
   "runtime": {
     "id": "vscode-1.137.0-glibc-2.44-libstdcxx-6.0.36-x86_64",
     "checksum_manifest_sha256": "0b5453c01fe6df206bf29b11f121bc24e25ae2e1d0bed2c247203997a33e32cd",

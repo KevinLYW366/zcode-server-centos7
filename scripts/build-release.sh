@@ -36,7 +36,7 @@ cp -- "${ROOT_DIR}/README.md" "${ROOT_DIR}/LICENSE" \
     "${ROOT_DIR}/THIRD_PARTY_NOTICES.md" "${BUILD_DIR}/"
 cp -- "${ROOT_DIR}/compatibility.json" "${BUILD_DIR}/"
 cp -- "${ROOT_DIR}/src/source_server.py" "${ROOT_DIR}/src/ssh_probe_hook.bash" \
-    "${ROOT_DIR}/src/probe-3.16.2.sh" "${BUILD_DIR}/src/"
+    "${ROOT_DIR}/src/ssh_probe.sh" "${BUILD_DIR}/src/"
 cp -- "${ROOT_DIR}/docs/USING_VSCODE_RUNTIME.md" \
     "${ROOT_DIR}/docs/LEGACY.md" \
     "${ROOT_DIR}/docs/ZCODE_4_2_1_COMPATIBILITY.md" \

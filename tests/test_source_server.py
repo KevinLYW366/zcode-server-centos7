@@ -132,7 +132,7 @@ class SourceServerTests(unittest.TestCase):
         support = self.helper.work / "support"
         support.mkdir(parents=True)
         probe = "getconf GNU_LIBC_VERSION"
-        (support / "probe-3.16.2.sh").write_text(probe + "\n")
+        (support / "ssh_probe.sh").write_text(probe + "\n")
         (support / "source_server.py").write_text(
             'import os\nassert "BASH_FUNC_getconf%%" not in os.environ\nprint("glibc 2.44")\n')
         env = dict(os.environ, HOME=str(self.root), SSH_CONNECTION="127.0.0.1 1 127.0.0.1 2")
@@ -211,7 +211,7 @@ class SourceServerTests(unittest.TestCase):
         self.assertEqual(self.helper.meta["validation"]["windows_desktop_connection"]["status"],
                          "user-confirmed")
         self.assertEqual(self.helper.meta["validation"]["host_reboot"]["status"], "excluded-by-user")
-        self.assertEqual(ss.digest(ROOT / "src/probe-3.16.2.sh"), self.helper.meta["probe_sha256"])
+        self.assertEqual(ss.digest(ROOT / "src/ssh_probe.sh"), self.helper.meta["probe_sha256"])
 
 
 if __name__ == "__main__":

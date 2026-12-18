@@ -125,7 +125,7 @@ def main():
         assert installed["derived_sha256"] == prepared["derived_sha256"]
         call("verify")
         assert json.loads(call("status", "--json"))["ready"]
-        probe = (ROOT / "src/probe-3.16.2.sh").read_text().rstrip("\n")
+        probe = (ROOT / "src/ssh_probe.sh").read_text().rstrip("\n")
         wrapped_probe = client_exec_command(probe)
         system_version = subprocess.check_output(["/usr/bin/getconf", "GNU_LIBC_VERSION"]).decode().strip()
         with ssh_session(home) as ssh:
