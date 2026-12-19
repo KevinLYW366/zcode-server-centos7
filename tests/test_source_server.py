@@ -203,15 +203,22 @@ class SourceServerTests(unittest.TestCase):
         self.assertEqual(self.helper.state_path.read_bytes(), previous_state)
 
     def test_release_version_and_explicit_compatibility(self):
+        meta = self.helper.meta
         actual = subprocess.check_output([str(ROOT / "bin/zcode-centos7"), "--version"]).decode().split()[1]
-        self.assertEqual(actual, self.helper.meta["tool_version"])
-        self.assertEqual(self.helper.meta["candidate_zcode_versions"], ["4.2.1"])
-        self.assertEqual(self.helper.release["version"], "4.2.1")
-        self.assertEqual(self.helper.meta["end_to_end_verified_zcode_versions"], ["4.2.1"])
-        self.assertEqual(self.helper.meta["validation"]["windows_desktop_connection"]["status"],
-                         "user-confirmed")
-        self.assertEqual(self.helper.meta["validation"]["host_reboot"]["status"], "excluded-by-user")
-        self.assertEqual(ss.digest(ROOT / "src/ssh_probe.sh"), self.helper.meta["probe_sha256"])
+        self.assertEqual(actual, meta["tool_version"])
+        self.assertEqual(meta["candidate_zcode_versions"], [self.helper.release["version"]])
+        self.assertEqual(meta["client"]["version"], self.helper.release["version"])
+        # A stable tool version is only published with passed evidence; a candidate keeps it pending.
+        entries = [entry for entry in meta["validation"].values() if isinstance(entry, dict)]
+        if meta["status"] == "stable":
+            self.assertIn(self.helper.release["version"], meta["verified_zcode_versions"])
+            self.assertEqual(meta["validation"]["pending"], [])
+            self.assertTrue(all(entry["status"] != "pending" for entry in entries))
+        else:
+            self.assertNotIn(self.helper.release["version"], meta["verified_zcode_versions"])
+        self.assertEqual(meta["validation"]["desktop_acceptance"]["status"], "not-performed")
+        self.assertEqual(meta["validation"]["host_reboot"]["status"], "excluded-by-user")
+        self.assertEqual(ss.digest(ROOT / "src/ssh_probe.sh"), meta["probe_sha256"])
 
 
 if __name__ == "__main__":

@@ -1,39 +1,34 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "tool_version": "0.2.9",
   "status": "stable",
   "model": "source-server-ssh-probe",
   "candidate_zcode_versions": [
     "4.2.1"
   ],
-  "end_to_end_verified_zcode_versions": [
+  "verified_zcode_versions": [
     "4.2.1"
   ],
   "validation": {
-    "windows_desktop_connection": {
-      "status": "user-confirmed",
-      "date": "2026-12-15",
-      "note": "The user confirmed completion of the agreed Windows ZCode 4.2.1 desktop acceptance scope."
-    },
-    "windows_project_operations": {
-      "status": "user-confirmed",
-      "date": "2026-12-15",
-      "note": "The user confirmed completion of the agreed Windows ZCode 4.2.1 desktop acceptance scope."
-    },
-    "task_persistence_after_disconnect": {
-      "status": "user-confirmed",
-      "date": "2026-12-15",
-      "note": "The user confirmed completion of the agreed Windows ZCode 4.2.1 desktop acceptance scope."
+    "client_probe_static_verification": {
+      "status": "passed",
+      "date": "2026-12-18",
+      "note": "The probe fixture is the exact command built by buildSourceServerProbeCommand in the official ZCode 4.2.1 Linux x64 desktop package (package SHA-256 339bbc605ab1df57e24a5b587f6641b30437f3391e522a6653f6a6dd0578bb2a, app.asar SHA-256 5ae3abb7502a88167e80238a0fe61d698c56089de2cceb39f580391d7b8a29a4). It differs from the retained 3.16.2 fixture, which had 1107 characters. The client warns about a glibc older than 2.28 instead of rejecting it. The Windows 4.2.1 installer has not been independently inspected."
     },
     "isolated_source_server_integration": {
       "status": "passed",
-      "date": "2026-12-15",
-      "note": "Validated with the local 0.2.9-rc.1 source tree and the built rc bundle. CentOS 7 / kernel 3.10: archive preparation, installation/reuse, native modules and PTY including the keyring prebuild, search, exact retained SSH probe/wrapper, corruption fallback, daemon handshake with prepared credential storage, live rollback, incomplete recovery/repair, crash/stale-state recovery, uninstall and environment isolation. Temporary HOME and loopback SSH only."
+      "date": "2026-12-18",
+      "note": "Validated with the local source tree (tool 0.2.9 plus the probe correction) on CentOS 7 / kernel 3.10.0-1160.el7.x86_64 and in a centos:centos7.9.2009 container on the same kernel, with the official 4.2.1 archive: archive preparation, installation/reuse, native modules and PTY including the keyring prebuild, search, the exact 4.2.1 SSH probe and wrapper, corruption fallback, daemon handshake with prepared credential storage, live rollback, incomplete recovery/repair, crash/stale-state recovery, uninstall and environment isolation. Temporary HOME and loopback SSH only."
     },
     "isolated_version_upgrade": {
       "status": "passed",
-      "date": "2026-12-15",
-      "note": "A real temporary 4.2.0 daemon installed by the unmodified packaged public 0.2.8 helper was upgraded to the official 4.2.1 payload. An injected post-activation verification failure first restored the old archive identity, compatibility state and Bash hook; the old helper verified daemon readiness, then the real upgrade succeeded. Rerun with the built 0.2.9-rc.1 bundle as the new helper."
+      "date": "2026-12-18",
+      "note": "In the centos:centos7.9.2009 container: a real 0.2.8 / 4.2.0 installation made by the unmodified public 0.2.8 helper was upgraded to 4.2.1, and an injected post-activation fault restored the 4.2.0 archive identity, compatibility state and hook. A 0.2.9 / 4.2.1 installation was then repaired in place by the corrected helper, which refreshed the state and support files."
+    },
+    "desktop_acceptance": {
+      "status": "not-performed",
+      "date": "2026-12-18",
+      "note": "Windows desktop acceptance is not part of the automated release gate. The user confirmed Windows 4.2.1 acceptance on 2026-12-15 with tool 0.2.9; that confirmation predates the probe correction and is recorded in docs/ZCODE_4_2_1_COMPATIBILITY.md."
     },
     "host_reboot": {
       "status": "excluded-by-user",
@@ -47,7 +42,8 @@
     "arch": "x64",
     "version": "4.2.1",
     "build": null,
-    "host_bundle_sha256": null
+    "host_bundle_sha256": null,
+    "desktop_package": null
   },
   "remote": {
     "os": "centos7",
@@ -78,10 +74,48 @@
       "3.15.3"
     ]
   },
+  "previous_releases": [
+    {
+      "zcode": "4.2.0",
+      "tool": "0.2.8"
+    },
+    {
+      "zcode": "4.1.2",
+      "tool": "0.2.7"
+    },
+    {
+      "zcode": "4.0.0",
+      "tool": "0.2.6"
+    },
+    {
+      "zcode": "3.19.1",
+      "tool": "0.2.5"
+    },
+    {
+      "zcode": "3.18.2",
+      "tool": "0.2.4"
+    },
+    {
+      "zcode": "3.17.2",
+      "tool": "0.2.3"
+    },
+    {
+      "zcode": "3.17.1",
+      "tool": "0.2.2"
+    },
+    {
+      "zcode": "3.16.3",
+      "tool": "0.2.1"
+    },
+    {
+      "zcode": "3.16.2",
+      "tool": "0.2.0"
+    }
+  ],
   "limitations": [
-    "Pin the desktop to ZCode 4.2.1; the probe contains no client version.",
+    "Pin the desktop to ZCode 4.2.1; the probe cannot identify the client version.",
     "Preinstall and update using the remote helper, not the desktop installer.",
-    "The SSH probe fixture is the exact command built by the official ZCode 4.2.1 desktop bundle, extracted from the Linux x64 desktop package; the Windows 4.2.1 package has not been independently inspected.",
+    "The SSH probe fixture is the exact command built by buildSourceServerProbeCommand in the desktop Host bundle, extracted statically from the official ZCode 4.2.1 Linux x64 desktop package; the Windows 4.2.1 installer has not been independently inspected.",
     "Other ZCode versions need their matching earlier tool release: each 0.2.x release is titled with the ZCode version it supports, and the README maps versions to releases.",
     "Host reboot was not tested and was explicitly excluded by the user; no reboot recovery guarantee is claimed."
   ],

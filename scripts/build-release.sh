@@ -14,9 +14,11 @@ with open(sys.argv[1]) as f:
 assert metadata['tool_version'] == sys.argv[2], 'Compatibility metadata version mismatch'
 assert metadata['candidate_zcode_versions'] == [metadata['source_server']['version']], 'Unexpected supported-version set'
 if '-' not in sys.argv[2]:
-    assert metadata['source_server']['version'] in metadata['end_to_end_verified_zcode_versions'], 'Stable release requires end-to-end evidence'
+    assert metadata['status'] == 'stable', 'Stable release requires stable compatibility metadata'
+    assert metadata['source_server']['version'] in metadata['verified_zcode_versions'], 'Stable release requires verification evidence'
 PY
 ZCODE_VERSION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_server"]["version"])' "${ROOT_DIR}/compatibility.json")
+VALIDATION_DOC="docs/ZCODE_$(printf '%s' "${ZCODE_VERSION}" | tr . _)_COMPATIBILITY.md"
 RUNTIME_ARCHIVE=${RUNTIME_ARCHIVE:-}
 
 if [[ -z "${RUNTIME_ARCHIVE}" ]]; then
@@ -39,7 +41,7 @@ cp -- "${ROOT_DIR}/src/source_server.py" "${ROOT_DIR}/src/ssh_probe_hook.bash" \
     "${ROOT_DIR}/src/ssh_probe.sh" "${BUILD_DIR}/src/"
 cp -- "${ROOT_DIR}/docs/USING_VSCODE_RUNTIME.md" \
     "${ROOT_DIR}/docs/LEGACY.md" \
-    "${ROOT_DIR}/docs/ZCODE_4_2_1_COMPATIBILITY.md" \
+    "${ROOT_DIR}/${VALIDATION_DOC}" \
     "${ROOT_DIR}/docs/UPGRADE_POLICY.md" \
     "${ROOT_DIR}/docs/RELEASE_NOTES.md" "${BUILD_DIR}/docs/"
 cp -- "${ROOT_DIR}/docs/archive/LEGACY_DESIGN.md" \

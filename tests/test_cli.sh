@@ -29,8 +29,9 @@ chmod 0755 "${TEST_DIR}/.zcode/server/node"
 printf 'outside-data\n' >"${TEST_DIR}/outside"
 OUTSIDE_SHA=$(sha256sum "${TEST_DIR}/outside" | awk '{print $1}')
 
+TOOL_VERSION=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tool_version"])' "${ROOT_DIR}/compatibility.json")
 OUTPUT=$("${CLI}" --version)
-assert_contains "${OUTPUT}" "zcode-centos7 0.2.9"
+assert_contains "${OUTPUT}" "zcode-centos7 ${TOOL_VERSION}"
 
 OUTPUT=$("${CLI}" --help)
 assert_contains "${OUTPUT}" "inspect"

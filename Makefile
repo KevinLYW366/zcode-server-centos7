@@ -5,6 +5,7 @@ SHELL := /bin/bash
 test:
 	bash tests/test_cli.sh
 	python3 tests/test_source_server.py
+	python3 tests/test_release_automation.py
 
 test-source-server:
 	test -n "$(RUNTIME_DIR)" && test -n "$(SOURCE_SERVER_ARCHIVE)"
@@ -23,7 +24,7 @@ lint:
 	bash -n tests/test_cli.sh
 	bash -n tests/test_runtime_integration.sh
 	bash -n src/ssh_probe_hook.bash
-	python3 -c 'import ast,pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in list(pathlib.Path("src").glob("*.py")) + list(pathlib.Path("tests").glob("*.py"))]'
+	python3 -c 'import ast,pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in list(pathlib.Path("src").glob("*.py")) + list(pathlib.Path("tests").glob("*.py")) + list(pathlib.Path("scripts").glob("*.py"))]'
 
 runtime:
 	test -n "$(VSCODE_ARCHIVE)" || { echo "VSCODE_ARCHIVE is required" >&2; exit 2; }
