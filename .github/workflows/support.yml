@@ -1,0 +1,352 @@
+name: Support ZCode
+
+# Manually triggered when the desktop announces a new ZCode version. The run
+# classifies the official packages, prepares a release on the bot branch, opens
+# a pull request, validates it (including a CentOS 7 container), and merges and
+# releases it. A non-routine release only opens an issue.
+
+on:
+  workflow_dispatch:
+    inputs:
+      zcode_version:
+        description: Official ZCode version to support; the pinned version selects a maintenance release
+        required: true
+        type: string
+      dry_run:
+        description: Stop after validation; keep the pull request unmerged and publish nothing
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: support-zcode
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  classify:
+    name: Classify
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      routine: ${{ steps.classify.outputs.routine }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install unpack tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full rpm
+      - name: Classify the ZCode version
+        id: classify
+        run: |
+          mkdir -p work
+          status=0
+          python3 scripts/release_automation.py classify --zcode-version "${{ inputs.zcode_version }}" \
+            --work work --report report.json --markdown report.md || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "The Windows installer could not be unpacked; checking the Linux package only."
+            mkdir -p work-linux-only
+            python3 scripts/release_automation.py classify --zcode-version "${{ inputs.zcode_version }}" \
+              --work work-linux-only --linux-package work/linux-package --linux-only \
+              --report report.json --markdown report.md
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          echo "mode=$(python3 scripts/json_field.py report.json mode)" >> "$GITHUB_OUTPUT"
+          echo "routine=$(python3 scripts/json_field.py report.json routine)" >> "$GITHUB_OUTPUT"
+      - name: Add the report to the job summary
+        if: ${{ hashFiles('report.md') != '' }}
+        run: cat report.md >> "$GITHUB_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ hashFiles('report.json') != '' }}
+        with:
+          name: report
+          path: |
+            report.json
+            report.md
+          if-no-files-found: error
+
+  report:
+    name: Open an adaptation issue
+    needs: classify
+    if: ${{ needs.classify.outputs.routine == 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: report
+      - name: Open or update the issue
+        run: |
+          title="[BOT] ZCode ${{ inputs.zcode_version }} needs manual adaptation"
+          body="$(cat report.md)
+
+          The pipeline stopped before changing anything. Adapt the release by hand following docs/UPGRADE_POLICY.md.
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          issue=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+
+  prepare:
+    name: Prepare
+    needs: classify
+    if: ${{ needs.classify.outputs.routine == 'true' }}
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.release.outputs.mode }}
+      title: ${{ steps.release.outputs.title }}
+      tool_version: ${{ steps.release.outputs.tool_version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: report
+      - name: Prepare the release
+        id: release
+        run: |
+          field() { python3 scripts/json_field.py "$@"; }
+          python3 scripts/release_automation.py prepare --report report.json --output summary.json
+          unexpected=$(git status --porcelain | awk '{print $2}' \
+            | grep -vE '^(bin/zcode-centos7|compatibility\.json|src/ssh_probe\.sh|README\.md|docs/)' || true)
+          if [ -n "$unexpected" ]; then
+            echo "::error::Unexpected changes from prepare: $unexpected"
+            exit 1
+          fi
+          tag="v$(field summary.json tool_version)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag already exists"
+            exit 1
+          fi
+          if [ "$(field summary.json mode)" = "maintenance" ]; then
+            title="[BOT] Maintenance release ${tag#v} for ZCode ${{ inputs.zcode_version }}"
+            subject="fix: refresh the ZCode ${{ inputs.zcode_version }} release as tool ${tag#v}"
+          else
+            title="[BOT] Support ZCode ${{ inputs.zcode_version }} (tool ${tag#v})"
+            subject="feat: support ZCode ${{ inputs.zcode_version }} Source Server on CentOS 7"
+          fi
+          git config user.name 'GitHub Actions'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B bot
+          git add -A
+          git commit -m "$subject" \
+            -m "Generated by the Support ZCode workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          git push --force origin bot
+          echo "tool_version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "mode=$(field summary.json mode)" >> "$GITHUB_OUTPUT"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+      - name: Open or update the pull request
+        run: |
+          pr=$(gh pr list --head bot --base main --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "${{ steps.release.outputs.title }}" --body-file report.md
+          else
+            gh pr create --head bot --base main --title "${{ steps.release.outputs.title }}" --body-file report.md
+          fi
+
+  checks:
+    name: Lint, unit tests and ShellCheck
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: bot
+
+  integration:
+    name: CentOS 7 container integration
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: bot
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: report
+      - name: Collect the official archive and the previous tool
+        run: |
+          field() { python3 scripts/json_field.py "$@"; }
+          mkdir -p ci-inputs
+          archive=ci-inputs/zcode-server-linux-x64.tar.gz
+          curl -fsSL "$(field report.json server.url)" -o "$archive"
+          echo "$(field report.json server.sha256)  $archive" | sha256sum -c -
+          if [ "$(stat -c %s "$archive")" != "$(field report.json server.size_bytes)" ]; then
+            echo "::error::The official archive has an unexpected size"
+            exit 1
+          fi
+          previous_tool=$(field report.json previous.tool_version)
+          bundle="zcode-server-centos7-${previous_tool}-zcode-$(field report.json previous.zcode_version)-x86_64.tar.gz"
+          gh release download "v${previous_tool}" --pattern "$bundle*" --dir ci-inputs
+          (
+            cd ci-inputs
+            sha256sum -c "$bundle.sha256" --strict
+            mkdir -p previous
+            tar -xzf "$bundle" -C previous
+          )
+          if [ "$(field report.json mode)" != "maintenance" ]; then
+            git show origin/main:compatibility.json > previous-compatibility.json
+            curl -fsSL "$(field previous-compatibility.json source_server.url)" -o ci-inputs/previous-server.tar.gz
+            echo "$(field previous-compatibility.json source_server.sha256)  ci-inputs/previous-server.tar.gz" | sha256sum -c -
+          fi
+      - name: Run the suite in a CentOS 7 container
+        run: |
+          field() { python3 scripts/json_field.py "$@"; }
+          name="zcode-server-centos7-$(field report.json previous.tool_version)-zcode-$(field report.json previous.zcode_version)-x86_64"
+          args=(
+            -v "$PWD/ci-inputs:/ci-inputs:ro"
+            -e SOURCE_SERVER_ARCHIVE=/ci-inputs/zcode-server-linux-x64.tar.gz
+            -e "RUNTIME_DIR=/ci-inputs/previous/$name/runtime"
+          )
+          if [ "$(field report.json mode)" = "maintenance" ]; then
+            args+=(-e "REPAIR_CLI=/ci-inputs/previous/$name/bin/zcode-centos7")
+          else
+            args+=(-e "PREVIOUS_CLI=/ci-inputs/previous/$name/bin/zcode-centos7")
+            args+=(-e PREVIOUS_ARCHIVE=/ci-inputs/previous-server.tar.gz)
+          fi
+          docker run --rm -v "$PWD:/work:ro" "${args[@]}" centos:7 bash /work/scripts/ci_centos7.sh
+          python3 - "$PWD/report.json" "$(uname -r)" "GitHub-hosted ${{ runner.os }} ${{ ImageVersion }}" <<'PY' > results.json
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          print(json.dumps({
+              "image": "centos:7", "kernel": sys.argv[2], "runner": sys.argv[3],
+              "upgrade": {"kind": "repair" if report["mode"] == "maintenance" else "cross-version",
+                          "from_tool": report["previous"]["tool_version"],
+                          "from_zcode": report["previous"]["zcode_version"], "status": "passed"}}, indent=2))
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results
+          path: results.json
+          if-no-files-found: error
+
+  finalize:
+    name: Record the validation
+    needs: [checks, integration]
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.finalize.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: bot
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: report
+      - uses: actions/download-artifact@v8
+        with:
+          name: results
+      - name: Record the passed validation
+        id: finalize
+        run: |
+          python3 scripts/release_automation.py finalize --report report.json --results results.json
+          make lint
+          make test
+          git config user.name 'GitHub Actions'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m "chore: record the automated validation"
+          git push origin bot
+          echo "tag=v$(python3 scripts/json_field.py compatibility.json tool_version)" >> "$GITHUB_OUTPUT"
+      - name: Add the validation to the pull request
+        run: |
+          number=$(gh pr list --head bot --base main --state open --json number --jq '.[0].number')
+          if [ -z "$number" ] || [ "$number" = "null" ]; then exit 0; fi
+          body=$(gh pr view "$number" --json body --jq .body)
+          python3 - <<'PY' > validation.md
+          import json
+          results = json.load(open("results.json"))
+          upgrade = results["upgrade"]
+          if upgrade["kind"] == "repair":
+              path = "a same-version repair from tool " + upgrade["from_tool"]
+          else:
+              path = "an upgrade from tool %s with ZCode %s" % (upgrade["from_tool"], upgrade["from_zcode"])
+          print("Passed in a %s container on kernel `%s` (%s): lint, unit tests, ShellCheck, the fresh-install "
+                "integration suite and %s with rollback." % (results["image"], results["kernel"], results["runner"], path))
+          PY
+          gh pr edit "$number" --body "$body
+
+          ## Validation
+
+          $(cat validation.md)"
+
+  merge:
+    name: Merge
+    needs: finalize
+    if: ${{ inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Fast-forward main
+        run: |
+          git config user.name 'GitHub Actions'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout main
+          git reset --hard origin/main
+          git merge --ff-only origin/bot
+          git push origin main
+
+  release:
+    name: Release
+    needs: [finalize, merge]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Tag and run the release workflow
+        run: |
+          tag="${{ needs.finalize.outputs.tag }}"
+          git config user.name 'GitHub Actions'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # A tag pushed with GITHUB_TOKEN does not trigger the release workflow, so it is dispatched here.
+          if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            git tag -a "$tag" -m "$tag" origin/main
+            git push origin "$tag"
+          fi
+          gh workflow run release.yml --ref "$tag"
+          commit=$(git rev-parse "$tag^{commit}")
+          run_id=""
+          for attempt in $(seq 1 30); do
+            run_id=$(gh run list --workflow release.yml --commit "$commit" --json databaseId --jq '.[0].databaseId')
+            if [ -n "$run_id" ]; then break; fi
+            sleep 10
+          done
+          if [ -z "$run_id" ]; then
+            echo "::error::The release workflow did not start"
+            exit 1
+          fi
+          gh run watch "$run_id" --exit-status
+
+  failure:
+    name: Report a failed run
+    needs: [prepare, checks, integration, finalize, merge, release]
+    if: ${{ failure() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update the issue
+        run: |
+          title="[BOT] Supporting ZCode ${{ inputs.zcode_version }} failed"
+          body="The run stopped after the pull request was prepared. The bot branch and the pull request were kept for inspection.
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          issue=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
