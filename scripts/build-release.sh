@@ -57,7 +57,7 @@ PY
 (cd "${BUILD_DIR}/runtime" && sha256sum -c SHA256SUMS >/dev/null)
 
 TAR_REPRODUCIBLE_ARGS=(--mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner)
-if tar --help 2>&1 | grep -q -- '--sort'; then
+if grep -q -- '--sort' < <(tar --help 2>&1); then
     TAR_REPRODUCIBLE_ARGS+=(--sort=name)
 fi
 ARCHIVE_NAME="zcode-server-centos7-${VERSION}-zcode-${ZCODE_VERSION}-x86_64.tar.gz"

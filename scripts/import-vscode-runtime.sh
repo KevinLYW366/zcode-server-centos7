@@ -102,7 +102,7 @@ cp -- "${ROOT_DIR}/THIRD_PARTY_NOTICES.md" "${RUNTIME_DIR}/licenses/THIRD_PARTY_
 ARCHIVE_PATH="${OUTPUT_DIR}/zcode-centos7-runtime-${RUNTIME_ID}.tar.gz"
 ARCHIVE_NAME=$(basename -- "${ARCHIVE_PATH}")
 TAR_REPRODUCIBLE_ARGS=(--mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner)
-if tar --help 2>&1 | grep -q -- '--sort'; then
+if grep -q -- '--sort' < <(tar --help 2>&1); then
     TAR_REPRODUCIBLE_ARGS+=(--sort=name)
 fi
 tar "${TAR_REPRODUCIBLE_ARGS[@]}" -czf "${ARCHIVE_PATH}" \

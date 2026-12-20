@@ -41,14 +41,17 @@ PATCHED_RPATH=$(readelf -d "${TEST_DIR}/.zcode/server/node" 2>/dev/null | \
 [[ "${PATCHED_INTERPRETER}" == "${TEST_DIR}/.zcode/centos7-runtime/"* ]]
 [[ "${PATCHED_RPATH}" == "${ORIGINAL_RPATH}" ]]
 "${CLI}" --zcode-root "${TEST_DIR}/.zcode" verify
-"${CLI}" --zcode-root "${TEST_DIR}/.zcode" status | grep -q 'State drift: no'
+STATUS=$("${CLI}" --zcode-root "${TEST_DIR}/.zcode" status)
+grep -q 'State drift: no' <<< "${STATUS}"
 
 # Simulate an updater replacing Node.js, then require an explicit repair.
 cp -p -- "${NODE_SOURCE}" "${TEST_DIR}/.zcode/server/node"
-"${CLI}" --zcode-root "${TEST_DIR}/.zcode" status | grep -q 'State drift: yes'
+STATUS=$("${CLI}" --zcode-root "${TEST_DIR}/.zcode" status)
+grep -q 'State drift: yes' <<< "${STATUS}"
 "${CLI}" --zcode-root "${TEST_DIR}/.zcode" repair
 "${CLI}" --zcode-root "${TEST_DIR}/.zcode" verify
-"${CLI}" --zcode-root "${TEST_DIR}/.zcode" status | grep -q 'State drift: no'
+STATUS=$("${CLI}" --zcode-root "${TEST_DIR}/.zcode" status)
+grep -q 'State drift: no' <<< "${STATUS}"
 "${CLI}" --zcode-root "${TEST_DIR}/.zcode" uninstall
 
 [[ "$(sha256sum "${TEST_DIR}/.zcode/server/node" | awk '{print $1}')" == "${NODE_SHA}" ]]
