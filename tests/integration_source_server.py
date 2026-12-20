@@ -224,7 +224,7 @@ def main():
                     time.sleep(.1)
             shutil.rmtree(str(temporary))
     print("Source Server archive, SSH probe, fallback, integrity, daemon, and uninstall checks passed")
-    print("Automated checks do not validate Windows desktop or host reboot acceptance; see compatibility.json")
+    print("Automated checks do not include Windows desktop operation or host reboot recovery; see compatibility.json")
 
 
 if __name__ == "__main__":

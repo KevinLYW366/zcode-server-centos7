@@ -158,3 +158,37 @@ the stable 0.2.9 helper to refresh the versioned state and support files;
 this keeps Server 4.2.1 and is not a downgrade. Automated suites do not
 rerun desktop acceptance; that evidence remains the user-confirmed
 2026-12-15 result above.
+
+## Probe correction (2026-12-18)
+
+The paragraphs above that call a probe change "unlikely" and conclude that
+the managed hook "still receives an acceptable probe command from the 4.2.1
+client" were inferences from the unchanged bootstrap, not observations. They
+are withdrawn.
+
+- The retained fixture `src/probe-3.16.2.sh` was the exact command built by
+  the 3.16.2 desktop, and the official 3.16.2 Linux package reproduces it byte
+  for byte. The 4.2.1 desktop builds a different command of 1682 characters,
+  so the hook did not match the 4.2.1 client during the acceptance above, and
+  the probe ran with the system environment.
+- Connections nevertheless worked, because the 4.2.1 client only warns about a
+  glibc older than 2.28 (`warnUnsupportedLibc`) where 3.16.2 rejected it
+  (`assertSupportedGlibc`). The acceptance therefore does not show that the
+  private runtime took effect for the 4.2.1 probe.
+- The fixture is now `src/ssh_probe.sh`: the exact 4.2.1 command (1682
+  characters, SHA-256
+  `55e3c6965316d7ad564f984ad44c0b2fa89bc1026d2c1182d4bd6d6d38d6ead1`), extracted
+  statically from `buildSourceServerProbeCommand` in `resources/app.asar` of the
+  official Linux x64 rpm (package SHA-256
+  `339bbc605ab1df57e24a5b587f6641b30437f3391e522a6653f6a6dd0578bb2a`, `app.asar`
+  SHA-256 `5ae3abb7502a88167e80238a0fe61d698c56089de2cceb39f580391d7b8a29a4`).
+  The production artifact policy sends the probe without a `RELEASE` section,
+  which is the only form the fixture needs. The Windows 4.2.1 installer
+  (SHA-256 `8278b01ca8a12abf2592d2680ff19870dfa0c0e2c39a8e3d94e1ba8c9882b0d8`)
+  could not be unpacked here and has not been inspected; at 3.16.2 the Windows
+  and Linux Host bundles were identical.
+- With the corrected fixture, the integration suite passed on a real CentOS 7
+  host (kernel 3.10.0-1160.el7.x86_64) and in a `centos:7` container on the
+  same kernel, including an upgrade from tool 0.2.8 and a same-version repair
+  from tool 0.2.9. Windows desktop acceptance was not repeated; it is no longer
+  part of the release gate. See `compatibility.json` for the evidence.

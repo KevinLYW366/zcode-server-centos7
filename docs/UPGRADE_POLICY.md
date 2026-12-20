@@ -1,11 +1,12 @@
 # ZCode Upgrade and Compatibility Policy
 
-This guide covers manual adaptation of new ZCode versions by maintainers and
-user deployment of verified tool releases. The main development line follows
-new ZCode versions: each tool release pins one verified client/server/runtime
+This guide covers how a new ZCode version becomes a supported release and how
+users deploy verified tool releases. The main development line follows new
+ZCode versions: each tool release pins one verified client/server/runtime
 combination, while users of older versions retain the corresponding historical
-release. Discovering a new version does not establish support or trigger an
-automatic production update.
+release. Releases are produced by the manually triggered **Support ZCode**
+workflow. A version that is not a routine adaptation stops the workflow before
+anything changes and needs the manual work described in Section 4.
 
 ## 1. Current Baseline and Boundaries
 
@@ -16,13 +17,13 @@ Server **4.2.1**. Each earlier tool release pins one earlier ZCode version; the
 them, and the historical fixed `server/node` layout uses **0.1.x**. Supported
 identities and evidence are recorded in each release's
 [compatibility.json](../compatibility.json) and
-[version-specific validation record](ZCODE_4_2_1_COMPATIBILITY.md). Do not claim
+[ZCode 4.2.1 validation record](ZCODE_4_2_1_COMPATIBILITY.md). Do not claim
 support for an arbitrary version range.
 
 Keep installation under an ordinary user account, with a private runtime and a
 managed `.bashrc` SSH hook. Do not replace system libraries, globally set
 `LD_LIBRARY_PATH` / `LD_PRELOAD`, or modify the Windows client. Host reboot
-remains outside the default acceptance scope; reboot recovery is not guaranteed.
+remains outside the acceptance scope; reboot recovery is not guaranteed.
 
 Review these assumptions in the current implementation:
 
@@ -31,95 +32,131 @@ Review these assumptions in the current implementation:
 - The exact patch targets are Node, bfs, and ugrep. Inspect all ELF files and
   actual startup dependencies in a new release; do not recursively patch the
   entire directory.
-- `src/ssh_probe.sh` and its `/bin/sh -c` wrapper require exact matching of
-  the complete command. The probe contains no client version.
-- The Windows 3.16.3 Host bundle has not been independently inspected. Desktop
-  acceptance and byte-identical Host bundles are separate kinds of evidence.
-- Current CI runs syntax checks, ShellCheck, and unit tests. It does not run
-  real CentOS 7 integration, cross-version upgrades, or Windows acceptance.
+- `src/ssh_probe.sh` and its `/bin/sh -c` wrapper require exact matching of the
+  complete command. The fixture is the command built by the desktop's
+  `buildSourceServerProbeCommand`. It is regenerated from the official desktop
+  package for every release: the probe template is not part of the server
+  archive, so a client update can change the command while the server archive
+  stays usable. Never use probe substring matching.
+- Windows desktop acceptance is not performed. A release is gated by automated
+  evidence only: static probe extraction, the CentOS 7 container integration
+  suite, and a real upgrade from the previous release (Section 5).
 
-## 2. Collect Inputs and Classify Changes
+## 2. Trigger the Workflow
 
-First establish which server version the new client actually requires. A client
-version alone does not prove that a server with the same version is required or
-compatible. Save the official release descriptor, original archive, and
-comparison results in a temporary directory; record sources, dates, sizes, and
-SHA256 hashes. Mark missing evidence as "not obtained" or "unverified", never
-as passed.
+When the desktop announces a version, open **Actions → Support ZCode → Run
+workflow**, enter the ZCode version, and optionally enable **dry run**. The
+desktop packages of that version must still be published on the official CDN.
 
-| Required input | Information to record |
+| Input | Result |
 |---|---|
-| Client | Version, OS/architecture, available build identifiers, installer and Windows Host hashes |
-| Official server | Release descriptor, download URL, version, target, size, archive SHA256 |
-| Archive layout and execution dependencies | Manifest, installation and startup entry points, added/removed/changed ELF files, Node and native module versions |
-| ABI and platform | ELF architecture, interpreter, DT_NEEDED, RPATH/RUNPATH, GLIBC/GLIBCXX/CXXABI and kernel requirements |
-| SSH startup chain | Actual probe text, complete wrapped command, environment checks, server version selection, startup protocol |
-| Private runtime | Runtime ID, source archive hash, checksum manifest hash, suitability for reuse |
-| Upgrade source | Previous stable tool, client, official server archive, state format, data migration requirements |
+| A new version that is a routine adaptation | Pull request, validation, merge, release |
+| The currently pinned version | Maintenance release: the tool version is bumped and the evidence is refreshed |
+| A version that is not routine | An issue with the comparison report; nothing changes |
+| Dry run | Stops after validation; the pull request stays open and nothing is published |
 
-Apply the following rules based on the comparison. When several categories
-change, perform every applicable check:
+The workflow uses only the built-in `GITHUB_TOKEN` and needs no secrets. It
+pushes to `main`, so the branch protection rules must allow it. A failure after
+the pull request exists keeps the `bot` branch and the pull request for
+inspection and opens an issue with the run link.
+
+## 3. What the Workflow Checks
+
+`scripts/release_automation.py classify` reads only official, published data
+and treats every download as untrusted input:
+
+| Input | Checks |
+|---|---|
+| Release descriptor | `schemaVersion`, the linux-x64 archive entry, its version, size, and SHA256 |
+| Server archive | Downloaded and verified against the descriptor |
+| Desktop packages | The Windows installer and the Linux rpm must build the same SSH probe; it is compared with the fixture and with the command wrapper the helper expects |
+| Previous server archive | ELF files, `bin/zcode`, the `manifest.json` shape and Node version, `ZCODE_MIN_COMPATIBLE_VERSION`, the option markers used by the helper, the node-pty package shape, and every patched or loaded file |
+
+If the Windows installer cannot be unpacked on the runner, the Linux package
+alone is used, and the report and the metadata state that the Windows installer
+was not inspected.
+
+A release is **routine** when no ELF file was added, removed, or changed, the
+bootstrap and the manifest shape are unchanged, the Node version still matches
+the helper, the option markers keep their counts, and every patched or loaded
+file still exists. A routine release keeps the runtime and the adaptation logic,
+pins the new identities, regenerates the probe fixture when the command changed,
+and updates the README, this guide, the release notes, and the validation
+record. Anything else opens an issue instead (Section 4).
+
+Do not relax these checks to pass a release that fails them, and do not enter
+false versions. The workflow downloads the proprietary ZCode archives, reads
+them as data, and discards them; do not redistribute them.
+
+## 4. Manual Adaptation
+
+When the workflow reports that a version needs adaptation, work by hand in a
+separate working directory with a temporary HOME. Keep the issue report: it
+holds the comparison with the previous archive. Record sources, dates, sizes,
+and SHA256 hashes, and mark missing evidence as "not obtained", never as
+passed. A client version alone does not prove that a server with the same
+version is required or compatible.
 
 | Change | Required action |
 |---|---|
-| Layout, native programs, and probe unchanged | Reuse the runtime and adaptation logic, update the necessary pinned identities, and still complete acceptance |
-| Node, native modules, or search tools changed | Inspect ABI and dependencies; adjust version checks, exact targets, and tests as needed; reuse the runtime only after validation |
-| Probe or command wrapper changed | Retain evidence of the new commands, adjust exact matching and fixtures, and focus on ordinary SSH, PTY, and child-process isolation |
-| Installation protocol, state format, data migration, or kernel requirements changed | Pause routine adaptation and separately review feasibility, migration, and recovery; retain "unsupported" status until that review passes |
+| Node, native modules, or search tools changed | Inspect the ABI and dependencies; adjust the version checks, exact patch targets, and tests; reuse the runtime only after validation |
+| Probe or command wrapper changed | Keep exact matching; the probe in the workflow report is the new fixture. Re-check ordinary SSH, PTY, and child-process isolation |
+| Installation protocol, state format, data migration, or kernel requirements changed | Review feasibility, migration, and recovery first; keep the version unsupported until that review passes |
+| Client and server versions diverge | Review the version relationship assumed by the metadata, packaging checks, and tests |
 
-The historical 3.16.2 to 3.16.3 comparison found all 12 ELF files identical,
-allowing reuse of the existing runtime. Do not extrapolate this result to the
-next patch version. If client and server versions diverge, first review the
-version relationship assumed by the compatibility metadata, packaging checks,
-and tests. Do not enter false versions to bypass validation.
+1. Make the minimum necessary adaptation. Continue rejecting unknown archives,
+   preserve the original RPATH/RUNPATH, and keep the existing `source-server`
+   commands.
+2. Update `compatibility.json`: candidate identities, official archive size and
+   hash, exact executable hashes, and applicable limitations. Start with the
+   validation entries `pending`; never copy previous dates or passing results.
+3. Validate as in Section 5, on a real CentOS 7 host as well as in the
+   container. Record the evidence in `compatibility.json` and a new
+   `docs/ZCODE_<version>_COMPATIBILITY.md`, and set the status to `stable` only
+   when every entry passed.
+4. Publish by merging and pushing a `v*` tag, which runs the release workflow.
+   The packaging script refuses a stable bundle whose ZCode version is missing
+   from `verified_zcode_versions`.
 
-## 3. Make the Minimum Necessary Adaptation
+## 5. Validation Evidence
 
-- Use a separate working directory and temporary HOME. Keep the original
-  official archive unchanged; derived archives belong only to the corresponding
-  installation root on that host.
-- Update candidate identities, official archive size and hash, exact executable
-  hashes, and applicable limitations in `compatibility.json`. Start the new
-  version with acceptance pending. Do not copy previous dates, user confirmations,
-  or passing results.
-- Change checks, patch targets, probes, and related tests only where evidence
-  requires it. Continue rejecting unknown archives, preserving original
-  RPATH/RUNPATH, and isolating ordinary command environments. Do not use probe
-  substring matching.
-- Review the CLI version, the release script's document copy list, and the pinned
-  runtime source in the workflow. If the runtime changes, update build sources,
-  hashes, licenses, and recovery tests together.
-- Keep the existing `source-server` commands; do not add public CLI commands for
-  this manual update workflow.
+The workflow validates the prepared `bot` branch twice: lint, the unit tests,
+and ShellCheck on the runner, then `scripts/ci_centos7.sh` in a `centos:7`
+container. The script runs the same checks as an ordinary user and then the
+integration suite with a temporary HOME and loopback SSH:
 
-## 4. Acceptance in an Isolated Environment
+- Fresh installation, repeated installation, preparation without activation,
+  repair, `status --json`, verify, daemon handshake, and uninstall.
+- Node, child processes, native modules, PTY creation, search tools, and
+  immutable release content integrity.
+- The exact SSH probe and its official wrapper. Altered probes, ordinary SSH,
+  PTY sessions, and different arguments must not trigger the compatibility
+  override. Damaged state or files must fall back to system behavior.
+- A real upgrade from the previous published tool, including rollback after an
+  injected post-activation failure, or a same-version repair for a maintenance
+  release.
+- Crash and stale-state recovery, and daemon survival after a short-lived
+  connection closes.
+- Isolation of unrelated `.bashrc` content, existing user tasks, and system
+  command environments.
 
-Run the following commands from the source root of the proposed release. Replace
-example absolute paths before running them. The previous tool must be an original
-release bundle with all support files, rather than a copied CLI alone.
-`--runtime-dir` points to an unpacked runtime containing `manifest.env` and
-`SHA256SUMS`.
-
-Run the same basic checks as CI:
+The container has the CentOS 7 userland but the kernel of the runner. The
+recorded evidence names that kernel. Results from a real CentOS 7 kernel come
+from running the suite with Docker on such a host; this is the only way to
+validate a kernel-specific change. From the source root of the proposed
+release:
 
 ```bash
 make lint
 make test
 shellcheck bin/zcode-centos7 src/ssh_probe_hook.bash scripts/*.sh tests/*.sh
-```
 
-Run fresh-install integration on real CentOS 7 / kernel 3.10:
-
-```bash
+# Fresh installation; the runtime must be an unpacked release runtime.
 make test-source-server \
   RUNTIME_DIR=/absolute/path/to/runtime \
   SOURCE_SERVER_ARCHIVE=/absolute/path/to/new-official-server.tar.gz
-```
 
-Run a real upgrade from the previous stable release, including recovery from a
-failure after activation:
-
-```bash
+# A real upgrade from the previous stable release.
 python3 tests/integration_source_server.py \
   --runtime-dir /absolute/path/to/runtime \
   --archive /absolute/path/to/new-official-server.tar.gz \
@@ -127,114 +164,80 @@ python3 tests/integration_source_server.py \
   --previous-archive /absolute/path/to/previous-official-server.tar.gz
 ```
 
-The integration script creates a temporary HOME and separate `.zcode`, uses
-loopback SSH, and cleans up its own test processes. Restrict fault injection to
-these temporary objects; never substitute a production directory. The original
-previous tool must accept the runtime used in the test. If the runtime identity
-changes, add upgrade and recovery validation using the old and new runtimes
-separately; do not weaken the previous tool's checks.
+For a same-version repair, replace `--previous-cli` and `--previous-archive`
+with `--repair-cli /absolute/path/to/previous-tool/bin/zcode-centos7`. The
+previous tool must be an original release bundle with all support files, not a
+copied CLI alone. The integration script creates a temporary HOME and a
+separate `.zcode`, and cleans up its own test processes. Restrict fault
+injection to these temporary objects; never substitute a production directory.
+If the runtime identity changes, add upgrade and recovery validation with the
+old and new runtimes separately; do not weaken the previous tool's checks.
 
-Verify and record:
+The default upgrade source is the previous stable release. Upgrades that skip
+versions or cross installation models require separate validation and
+documented paths. Existing scripts do not cover newly introduced changes: if
+the probe, runtime, or state format changes, additionally verify its failure
+recovery paths.
 
-- Fresh installation, repeated installation, prepare without activation, repair,
-  `status --json`, verify, daemon handshake, and uninstall.
-- Node, self-spawning/child processes, native modules, real PTY creation, search
-  tools, and immutable release content integrity.
-- Successful original and officially wrapped probes. Altered probes, ordinary
-  SSH, PTY sessions, interactive shells, and different arguments must not trigger
-  the compatibility override. Damaged state or files must fall back to system
-  behavior.
-- A real upgrade from the previous stable release. Failure after activation must
-  restore the old service's running identity, compatibility state, and hook.
-  Damaged recovery material must produce an explicit incomplete-recovery error;
-  repair must restore readiness.
-- Recovery from crashes and stale PID/socket state, and daemon survival after a
-  short-lived connection closes. These checks do not establish reboot recovery.
-- Isolation of unrelated `.bashrc` content, existing user tasks, and system
-  command environments.
-
-Existing scripts do not replace tests for newly introduced changes. If the
-probe, runtime, or state format changes, additionally verify its failure recovery
-paths. Historical rollback between identical probes and runtimes does not cover
-these scenarios. The default upgrade source is the previous stable release;
-upgrades that skip versions or cross installation models require separate
-validation and documented paths.
-
-## 5. Windows Acceptance and Stable Release Gate
-
-After server checks pass, use the candidate tool and specified Windows build in
-a test environment to verify:
-
-- SSH connection and reconnection, and opening a remote project.
-- Creating, reading, and editing files; creating a terminal and running shell
-  commands.
-- Filename and content searches, Git status, and short project tasks.
-- Starting an observable short task, disconnecting and reconnecting, and checking
-  its result and persistence.
-
-Record operator confirmation, date, client identity, and results. Distinguish
-automated output from manual confirmation. A release with passing server checks
-but no desktop acceptance remains a candidate and must not enter the end-to-end
-verified list. Update `validation`,
-`end_to_end_verified_zcode_versions`, and stable status only after evidence covers
-all agreed acceptance requirements.
-
-The packaging script checks stable eligibility through compatibility metadata;
-it does not independently perform or prove manual acceptance. Promoting a
-candidate to stable changes the tool version, which affects installed state.
-Run repair with the stable tool to refresh state and support files, then recheck
-verify, readiness, and desktop connectivity.
+These checks do not cover Windows desktop operation or host reboot recovery,
+and no release claims them. `compatibility.json` records the scope:
+`validation` holds one entry per check with its status and date,
+`verified_zcode_versions` lists the versions with passed evidence, and
+`desktop_acceptance` is `not-performed`. Distinguish automated output from
+manual confirmation. An exclusion does not establish verification of the
+corresponding feature.
 
 ## 6. Versioning and Release
 
 - Tool versions are independent of ZCode. While below 1.0, routine ZCode
   adaptations, fixes, and metadata updates increment the patch version when
   the installation model, command contract, and state format remain unchanged.
-  For example, `0.2.0` supports ZCode 3.16.2, `0.2.1` supports ZCode 3.16.3,
-  and `0.2.2` supports ZCode 3.17.1.
+  For example, `0.2.0` supports ZCode 3.16.2 and `0.2.1` supports ZCode 3.16.3.
   Each release pins its own verified combination; a shared `0.2.x` prefix does
   not imply support for the same client versions.
 - Increment the minor version for new tool capabilities or changes to the
-  installation model, command contract, state format, or migration requirements.
-  Code complexity alone does not determine the version. Use `-rc.N` while
-  acceptance is incomplete.
+  installation model, command contract, state format, or migration
+  requirements. Code complexity alone does not determine the version.
+- The workflow publishes no release candidate. A candidate is merged and tagged
+  only after its validation passed; a failed run leaves the pull request open.
 - A changed archive hash under the same official version also requires
   reassessment. Retain the old identity and source, and publish a new tool and
-  compatibility record. Do not silently relax hash checks or overwrite published
-  artifacts.
+  compatibility record. Do not silently relax hash checks or overwrite
+  published artifacts.
 - Keep the CLI version, compatibility metadata, README, release notes, and
   version-specific validation record synchronized. Validation records preserve
-  historical facts. Rewrite the README's existing quick start and maintenance
-  instructions for the latest release instead of appending version-specific
-  tutorials. Link historical instructions through fixed tags or separate guides,
-  adding one cell to the README version table per release instead of enumerating
-  older versions in the release notes, compatibility metadata, or this guide.
+  historical facts. The README's quick start and maintenance instructions are
+  rewritten for the latest release; link historical instructions through fixed
+  tags or separate guides, with one cell per release in the README version
+  table.
 - Record the supported combination, previous stable upgrade source, recovery
-  conditions, missing evidence, and unverified items. Follow existing script
-  checks for artifact names, Git tags, and tool versions. Include this guide and
-  validation documents in the bundle.
-- Build with an explicit runtime archive and verify the artifacts, for example:
+  conditions, missing evidence, and unverified items. Follow the script checks
+  for artifact names, Git tags, and tool versions. This guide and the
+  validation documents are part of the bundle.
+- For a manual release, build with an explicit runtime archive and verify the
+  artifacts: bundled documents, runtime and compatibility metadata, archive
+  SHA256, and the standalone compatibility metadata SHA256. For example:
 
   ```bash
   RUNTIME_ARCHIVE=/absolute/path/to/verified-runtime.tar.gz make release
   ```
 
-  Check bundled documents, runtime and compatibility metadata, archive SHA256,
-  and the standalone compatibility metadata SHA256. A derived archive's hash
-  belongs to local installation state, not a universal official archive identity.
-  Do not redistribute proprietary ZCode archives.
+  A derived archive's hash belongs to local installation state, not to the
+  official archive identity. Do not redistribute proprietary ZCode archives.
 - Retain historical releases and direct older users to explicit version links.
   Do not rely solely on `latest` for users with different installation layouts.
-  Review CI, integration, and desktop evidence before publishing. Pushing a `v*`
-  tag triggers the release workflow; document checks do not require pushing tags.
+  Pushing a `v*` tag triggers the release workflow; document checks do not
+  require pushing tags. The Support ZCode workflow pushes its tag with
+  `GITHUB_TOKEN`, which triggers no workflow, so it starts the release
+  workflow itself.
 
 ## 7. User Deployment and Recovery
 
 The verified stable upgrade source for `0.2.9` is tool `0.2.8` with ZCode
-4.2.0. Local, unpublished candidate builds (such as `0.2.9-rc.1`) for
-ZCode 4.2.1 also require repair to refresh the tool-versioned state and
-support files. This keeps the same server version; it is not a server downgrade.
-See the [4.2.1 validation record](ZCODE_4_2_1_COMPATIBILITY.md) for results.
+4.2.0. A maintenance release never changes the server version: repairing an
+installation that already runs the pinned server version keeps that server and
+is not a server downgrade. Results are in the
+[ZCode 4.2.1 validation record](ZCODE_4_2_1_COMPATIBILITY.md).
 The `0.1.x` installation model requires its separate
 [legacy guide](LEGACY.md); this release does not claim a direct legacy upgrade.
 
@@ -277,22 +280,22 @@ previous matching client or wait for adaptation. Do not let the new client force
 another unsupported installation. `uninstall` only removes the compatibility hook;
 it is not a version rollback command.
 
-## 8. Per-Release Maintainer Checklist
+## 8. Release Checklist
 
-Copy this checklist into the version-specific validation record and fill in each
-result and evidence location. Distinguish passed, failed, pending, and excluded
-items. Give reasons for exclusions; exclusions do not establish verification of
-the corresponding feature.
+The workflow performs these steps for a routine release. For a manual release,
+complete them by hand and copy this checklist into the version-specific
+validation record, filling in each result and evidence location. Distinguish
+passed, failed, pending, and excluded items; an exclusion does not establish
+verification of the corresponding feature.
 
-- [ ] Record the new client identity, official server requirements, upgrade source, and official archive size/SHA256.
-- [ ] Compare Windows Host, probe and wrapper, manifest, ELF files, ABI, installation protocol, and migration requirements; identify missing evidence.
-- [ ] Classify changes, complete required separate reviews, and justify runtime reuse or replacement.
-- [ ] Update necessary identities, exact adaptation, and related tests; do not inherit previous passing results into candidate status.
+- [ ] Record the client identity, official server requirements, upgrade source, and official archive size/SHA256.
+- [ ] Compare the desktop packages, the probe and its wrapper, the manifest, ELF files, ABI, the installation protocol, and migration requirements; identify missing evidence.
+- [ ] Classify the changes, and justify runtime reuse or replacement.
+- [ ] Update the necessary identities, the exact adaptation, and related tests; do not inherit previous passing results into candidate status.
 - [ ] Pass syntax checks, unit tests, and ShellCheck.
-- [ ] Pass CentOS 7 / kernel 3.10 fresh-install, idempotency, runtime functionality, and SSH/child-process isolation checks.
+- [ ] Pass the CentOS 7 fresh-install, idempotency, runtime functionality, and SSH/child-process isolation checks.
 - [ ] Pass a real upgrade from the previous stable release, post-activation failure recovery, damaged recovery material checks, and explicit repair.
-- [ ] Pass additional recovery tests for runtime/probe/state changes; explicitly state when upgrades that skip versions are unverified.
-- [ ] Retain confirmation of Windows connection, project/file/terminal/search/Git operations, and short-task disconnect/reconnect acceptance.
-- [ ] Separate automated and manual evidence, disclose Host identity gaps and unverified areas such as reboot, and confirm stable eligibility.
-- [ ] Synchronize README, versions, compatibility metadata, release notes, validation records, and bundle contents; verify hashes.
-- [ ] Document upgrade and recovery procedures, retain historical releases and local recovery material, and check state and connectivity after deployment.
+- [ ] State which upgrades that skip versions are unverified.
+- [ ] Record `desktop_acceptance` as `not-performed`, and disclose the unverified areas: desktop operation and host reboot.
+- [ ] Synchronize README, versions, compatibility metadata, release notes, validation records, and bundle contents; verify the hashes.
+- [ ] Retain historical releases and local recovery material, and check state and connectivity after deployment.

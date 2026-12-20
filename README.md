@@ -101,6 +101,10 @@ does not stop server processes or roll back the server version.
 - The managed `.bashrc` hook enables the private runtime only for the exact
   known SSH probe after integrity checks. Ordinary commands use the system
   environment; no global `LD_LIBRARY_PATH` or `LD_PRELOAD` is added.
+- Releases are verified automatically: the SSH probe is extracted from the
+  official desktop package, and the integration suite plus an upgrade from the
+  previous release run in a CentOS 7 container. Operation inside the Windows
+  desktop is not tested.
 - Prepared archives contain host-specific absolute paths. Do not copy them to
   another installation root.
 - Host reboot recovery has not been tested or guaranteed.
