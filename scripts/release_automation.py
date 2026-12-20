@@ -13,6 +13,7 @@ in an empty context.
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -265,18 +266,29 @@ def fetch_json(url):
 
 
 def download(url, destination, size=None, sha256=None):
-    """Stream a URL to destination, retrying transient failures, and verify it."""
+    """Stream a URL to destination, retrying transient failures, and verify it.
+
+    A connection that drops mid-transfer ends as a clean short read, so the
+    received length is compared with the Content-Length the server announced;
+    size and sha256 are the published values checked at the end."""
     destination = Path(destination)
     for attempt in range(3):
         try:
             response = urllib.request.urlopen(url, timeout=120)
-            with response, open(str(destination), "wb") as f:
-                for chunk in iter(lambda: response.read(1024 * 1024), b""):
-                    f.write(chunk)
+            with response:
+                header = response.headers.get("Content-Length")
+                announced = int(header) if header is not None else None
+                received = 0
+                with open(str(destination), "wb") as f:
+                    for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                        f.write(chunk)
+                        received += len(chunk)
+            if announced is not None and received != announced:
+                raise OSError("The connection ended after %d of %d bytes" % (received, announced))
             break
         except urllib.error.HTTPError as error:
             raise ValueError("%s returned HTTP %d" % (url, error.code))
-        except OSError:
+        except (OSError, http.client.HTTPException):
             if attempt == 2:
                 raise
             time.sleep(5)
@@ -324,25 +336,30 @@ def unpack_linux_asar(package, directory):
     directory.mkdir(parents=True, exist_ok=False)
     if shutil.which("rpm2cpio") is None or shutil.which("cpio") is None:
         raise ValueError("rpm2cpio and cpio are required to unpack the Linux desktop package")
-    with open(os.devnull, "wb") as sink:
-        reader = subprocess.Popen(["rpm2cpio", str(package)], stdout=subprocess.PIPE, stderr=sink)
-        writer = subprocess.Popen(["cpio", "-idm", "./opt/ZCode/resources/app.asar"], stdin=reader.stdout,
-                                  stdout=sink, stderr=sink, cwd=str(directory))
-        reader.stdout.close()
-        writer.communicate()
-        reader.wait()
+    reader = subprocess.Popen(["rpm2cpio", str(package)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    writer = subprocess.Popen(["cpio", "-idm", "./opt/ZCode/resources/app.asar"], stdin=reader.stdout,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=str(directory))
+    reader.stdout.close()
+    _, cpio_error = writer.communicate()
+    rpm_error = reader.stderr.read()
+    reader.stderr.close()
+    reader.wait()
     asar = directory / "opt/ZCode/resources/app.asar"
     if reader.returncode or writer.returncode or not asar.is_file():
-        raise ValueError("resources/app.asar was not found inside the Linux desktop package")
+        detail = b" ".join(part.strip() for part in (rpm_error, cpio_error) if part)
+        raise ValueError("resources/app.asar was not found inside the Linux desktop package"
+                         + (": " + detail.decode("utf-8", "replace") if detail else ""))
     return asar
 
 
 def desktop_probe(kind, version, work, package=None):
     """Extract the probe from one desktop package with its provenance."""
     url = "%s/%s/%s" % (CDN, version, DESKTOP_PACKAGES[kind].format(version=version))
-    if package is None:
-        package = download(url, work / (kind + "-package"))
     unpack = unpack_windows_asar if kind == "windows" else unpack_linux_asar
+    if package is None:
+        if kind == "windows" and shutil.which("7z") is None:
+            raise WindowsUnavailable("7z is required to unpack the Windows installer")
+        package = download(url, work / (kind + "-package"))
     try:
         result = extract_probe(unpack(package, work / (kind + "-unpack")))
     except WindowsUnavailable:
@@ -614,6 +631,8 @@ def shift_versions(text, shifts):
 
 
 RELEASE_TABLE = re.compile(r"\| ZCode \|[^\n]*\n\| --- \|[^\n]*\n\| Tool release \|[^\n]*\n")
+# The one sentence of docs/UPGRADE_POLICY.md that names the previous release's ZCode version.
+UPGRADE_SOURCE = re.compile(r"The verified stable upgrade source for `[^`\n]+` is tool `[^`\n]+` with ZCode\s+[0-9.]+\.")
 
 
 def render_release_table(previous):
@@ -705,18 +724,46 @@ def maintenance_markdown(report, date, tool):
         "Pending: filled in by the release pipeline after the CentOS 7 container integration.", ""])
 
 
-def set_verification_line(text, line):
-    """Replace the release-notes verification sentence, keeping its place."""
-    lines = text.split("\n")
-    for index, existing in enumerate(lines):
-        if existing.startswith("Automated verification"):
-            lines[index] = line
-            return "\n".join(lines)
-    for index, existing in enumerate(lines):
-        if existing.startswith("Other clients"):
-            lines[index:index] = [line, ""]
-            return "\n".join(lines)
-    return "\n".join(lines + ["", line])
+VERIFICATION_PENDING = "Automated verification is pending in the release pipeline."
+
+
+def release_notes(tool, zcode, previous, verification):
+    """Render docs/RELEASE_NOTES.md; it is published verbatim by the release workflow."""
+    return "\n".join([
+        "<!-- Release notes are generated by scripts/release_automation.py and published verbatim",
+        "     by the release workflow. GitHub renders release bodies in comment mode, where each source",
+        "     newline becomes a visible line break. Keep every paragraph on a single long line. -->",
+        "",
+        "Windows x64 ZCode %s over SSH to CentOS 7 x86-64, with the bundled private runtime. No root "
+        "access is required; the Windows client stays unchanged." % zcode,
+        "",
+        "Download `zcode-server-centos7-%s-zcode-%s-x86_64.tar.gz` (+ `.sha256`) and follow the "
+        "[installation guide](%s/blob/v%s/README.md#quick-start)." % (tool, zcode, GITHUB, tool),
+        "",
+        "Upgrading from %s / ZCode %s: finish remote tasks, disconnect the desktop, then run "
+        "`source-server repair --archive <official %s archive>`, `verify`, and `status --json` with "
+        "this tool. Reconnect from Windows %s only after status reports `\"ready\": true`." % (
+            previous["tool"], previous["zcode"], zcode, zcode),
+        "",
+        verification,
+        "",
+        "Details: [validation record](%s/blob/v%s/docs/ZCODE_%s_COMPATIBILITY.md) · "
+        "[upgrade policy](%s/blob/v%s/docs/UPGRADE_POLICY.md)." % (GITHUB, tool, underscore(zcode), GITHUB, tool),
+        "",
+        "Other clients: find your ZCode version under [previous releases](%s/releases), where each release "
+        "is titled with the ZCode version it supports. The legacy fixed layout (`0.1.x`) uses "
+        "[v0.1.0](%s/releases/tag/v0.1.0)." % (GITHUB, GITHUB),
+        ""])
+
+
+def verification_line(report, results, date):
+    upgrade = results.get("upgrade", {}).get("kind")
+    source = ("the official ZCode %s Windows installer and Linux rpm" if report["probe"].get("windows")
+              else "the official ZCode %s Linux rpm") % report["zcode_version"]
+    return ("Automated verification passed on %s: the SSH probe extracted statically from %s, the integration "
+            "suite in a CentOS 7 container, and %s. Windows desktop acceptance was not performed.") % (
+        date, source, "a same-version repair" if upgrade == "repair" else "an upgrade from the previous "
+        "published tool")
 
 
 def prepare_release(root, report, date):
@@ -730,7 +777,6 @@ def prepare_release(root, report, date):
         raise ValueError("The report was classified against a different tree state")
     release = report["mode"] == "release"
     tool, zcode = next_tool_version(old_tool), report["zcode_version"]
-    older = (meta.get("previous_releases") or [{"zcode": None, "tool": None}])[0]
 
     cli = root / "bin/zcode-centos7"
     text, count = re.subn(r'(readonly PROGRAM_VERSION=")[^"]+(")', r"\g<1>%s\g<2>" % tool, read_text(cli))
@@ -747,6 +793,9 @@ def prepare_release(root, report, date):
             meta["source_server"][key] = report["server"][key]
         meta["source_server"]["executables"] = report["executables"]
     meta["tool_version"], meta["status"] = tool, "candidate"
+    # Nothing is verified for a new tool version until the pipeline passes, not even in a
+    # maintenance release that keeps the previously verified ZCode version.
+    meta["verified_zcode_versions"] = []
     meta["candidate_zcode_versions"] = [zcode]
     meta["client"]["version"] = zcode
     windows = report["probe"]["windows"]
@@ -764,19 +813,22 @@ def prepare_release(root, report, date):
     common = [(old_tool, tool, 1)]
     if release:
         common += [(old_zcode, zcode, 1), (underscore(old_zcode), underscore(zcode), 1)]
-    history = [(older["tool"], old_tool, 1), (older["zcode"], old_zcode, 1)] if older["tool"] else []
     readme, _ = shift_versions(read_text(root / "README.md"), common)
     # The release table is regenerated, so its cells must not be shifted.
     readme, count = RELEASE_TABLE.subn(lambda match: render_release_table(previous), readme)
     if count != 1:
         raise ValueError("The README release table was not found exactly once")
     write_text(root / "README.md", readme)
-    for relative in ("docs/RELEASE_NOTES.md", "docs/UPGRADE_POLICY.md"):
-        text, _ = shift_versions(read_text(root / relative), common + history)
-        write_text(root / relative, text)
-    notes = set_verification_line(read_text(root / "docs/RELEASE_NOTES.md"),
-                                  "Automated verification is pending in the release pipeline.")
-    write_text(root / "docs/RELEASE_NOTES.md", notes)
+    text, _ = shift_versions(read_text(root / "docs/UPGRADE_POLICY.md"), common)
+    # The upgrade source is rewritten from known values: after a maintenance release both previous
+    # tool releases support the same ZCode version, which a token shift cannot tell apart.
+    text, count = UPGRADE_SOURCE.subn(
+        "The verified stable upgrade source for `%s` is tool `%s` with ZCode\n%s." % (tool, old_tool, old_zcode), text)
+    if count != 1:
+        raise ValueError("The upgrade source sentence was not found exactly once in the upgrade policy")
+    write_text(root / "docs/UPGRADE_POLICY.md", text)
+    write_text(root / "docs/RELEASE_NOTES.md",
+               release_notes(tool, zcode, {"tool": old_tool, "zcode": old_zcode}, VERIFICATION_PENDING))
 
     record = root / ("docs/ZCODE_%s_COMPATIBILITY.md" % underscore(zcode))
     if release:
@@ -802,8 +854,9 @@ def validation_markdown(report, results, date):
     version = report["zcode_version"]
     tests = "%d Python unit tests" % results["unit_tests"] if results.get("unit_tests") else "the Python unit tests"
     return "\n".join([
-        "The following automated checks passed on %s in a %s container on kernel `%s` (%s):" % (
-            date, results.get("image", "CentOS 7"), results.get("kernel", "unknown"), results.get("runner", "runner")),
+        "Automated checks passed on %s. They ran on the runner and, except for ShellCheck, again in a %s container "
+        "on kernel `%s` (%s):" % (date, results.get("image", "CentOS 7"), results.get("kernel", "unknown"),
+                                  results.get("runner", "runner")),
         "",
         "- Syntax checks, CLI regressions, all %s and ShellCheck." % tests,
         "- Fresh-install integration with the official %s archive: preparation without activation, repeated "
@@ -812,10 +865,10 @@ def validation_markdown(report, results, date):
         "rollback, incomplete recovery followed by explicit repair, crash and stale-state recovery, and "
         "profile-preserving uninstall." % version,
         "- %s" % upgrade_sentence(results),
-        "- The release bundle was built and its SHA-256 sidecar files verified.",
         "",
-        "Windows desktop acceptance was not performed for this release; it is no longer part of the release gate. "
-        "Host reboot recovery is not tested.", ""])
+        "The release bundle is built from the merged commit by the release workflow. Windows desktop acceptance "
+        "was not performed for this release; it is not part of the release gate. Host reboot recovery is not "
+        "tested.", ""])
 
 
 def finalize_release(root, report, results, date):
@@ -841,13 +894,9 @@ def finalize_release(root, report, results, date):
     heading = "### Validation" if report["mode"] == "maintenance" else "## Validation"
     text = read_text(record)
     write_text(record, text[:text.rindex(heading)] + validation_markdown(report, results, date))
-    notes = set_verification_line(
-        read_text(root / "docs/RELEASE_NOTES.md"),
-        "Automated verification passed on %s: the SSH probe re-extracted from the official ZCode %s desktop "
-        "packages, the CentOS 7 container integration suite, and %s. Windows desktop acceptance was not performed." % (
-            date, version, "a same-version repair" if results.get("upgrade", {}).get("kind") == "repair"
-            else "an upgrade from the previous release"))
-    write_text(root / "docs/RELEASE_NOTES.md", notes)
+    previous = {"tool": report["previous"]["tool_version"], "zcode": report["previous"]["zcode_version"]}
+    write_text(root / "docs/RELEASE_NOTES.md",
+               release_notes(meta["tool_version"], version, previous, verification_line(report, results, date)))
     return {"tool_version": meta["tool_version"], "zcode_version": version}
 
 
