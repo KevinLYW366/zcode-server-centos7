@@ -24,8 +24,9 @@ permissions:
   issues: write
   pull-requests: write
 
+# One run per branch: overlapping runs would both push the bot branch and main.
 concurrency:
-  group: support-zcode
+  group: support-zcode-${{ github.ref }}
   cancel-in-progress: false
 
 env:
