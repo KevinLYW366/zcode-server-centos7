@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -504,6 +505,19 @@ class GhOutputTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/support.yml").read_text(encoding="utf-8")
         self.assertNotIn("--jq", workflow)
         self.assertEqual(workflow.count("| python3 scripts/json_first.py"), 5)
+
+    def test_jobs_that_run_scripts_check_out_first(self):
+        # Each job starts on a fresh runner: without actions/checkout there is no scripts/ directory.
+        jobs, current = {}, None
+        for line in (ROOT / ".github/workflows/support.yml").read_text(encoding="utf-8").splitlines():
+            if re.match(r"^  [A-Za-z]+:\s*$", line):
+                current = line.strip().rstrip(":")
+                jobs[current] = [False, False]
+            if current is None:
+                continue
+            jobs[current][0] |= "uses: actions/checkout" in line
+            jobs[current][1] |= "scripts/" in line
+        self.assertEqual([name for name, (checkout, scripts) in jobs.items() if scripts and not checkout], [])
 
 
 class RealArchiveTests(unittest.TestCase):
