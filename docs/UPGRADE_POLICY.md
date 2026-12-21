@@ -10,7 +10,7 @@ anything changes and needs the manual work described in Section 4.
 
 ## 1. Current Baseline and Boundaries
 
-The **0.2.9** release supports Windows x64 ZCode
+The **0.2.10** release supports Windows x64 ZCode
 **4.2.1** connecting to CentOS 7 x86-64 / kernel 3.10 / Bash SSH, using Source
 Server **4.2.1**. Each earlier tool release pins one earlier ZCode version; the
 [README version table](../README.md#documentation-and-previous-versions) maps
@@ -233,8 +233,8 @@ corresponding feature.
 
 ## 7. User Deployment and Recovery
 
-The verified stable upgrade source for `0.2.9` is tool `0.2.8` with ZCode
-4.2.0. A maintenance release never changes the server version: repairing an
+The verified stable upgrade source for `0.2.10` is tool `0.2.9` with ZCode
+4.2.1. A maintenance release never changes the server version: repairing an
 installation that already runs the pinned server version keeps that server and
 is not a server downgrade. Results are in the
 [ZCode 4.2.1 validation record](ZCODE_4_2_1_COMPATIBILITY.md).

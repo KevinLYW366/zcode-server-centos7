@@ -1,7 +1,7 @@
 # zcode-server-centos7
 
 Run ZCode remote components on CentOS 7 with private runtime libraries.
-Release **0.2.9** supports **Windows x64 ZCode 4.2.1** connecting over SSH to
+Release **0.2.10** supports **Windows x64 ZCode 4.2.1** connecting over SSH to
 **CentOS 7 x86-64**. No root access is required; the Windows client remains
 unchanged. The tool bundle includes the private runtime.
 
@@ -21,14 +21,14 @@ Continue to the next command only after the previous one succeeds.
 Complete the remote installation before connecting from Windows.
 
 1. Download and verify the tool from the
-   [v0.2.9 release](https://github.com/KevinLYW366/zcode-server-centos7/releases/tag/v0.2.9):
+   [v0.2.10 release](https://github.com/KevinLYW366/zcode-server-centos7/releases/tag/v0.2.10):
 
    ```bash
-   curl -fLO https://github.com/KevinLYW366/zcode-server-centos7/releases/download/v0.2.9/zcode-server-centos7-0.2.9-zcode-4.2.1-x86_64.tar.gz
-   curl -fLO https://github.com/KevinLYW366/zcode-server-centos7/releases/download/v0.2.9/zcode-server-centos7-0.2.9-zcode-4.2.1-x86_64.tar.gz.sha256
-   sha256sum -c zcode-server-centos7-0.2.9-zcode-4.2.1-x86_64.tar.gz.sha256
-   tar -xzf zcode-server-centos7-0.2.9-zcode-4.2.1-x86_64.tar.gz
-   cd zcode-server-centos7-0.2.9
+   curl -fLO https://github.com/KevinLYW366/zcode-server-centos7/releases/download/v0.2.10/zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz
+   curl -fLO https://github.com/KevinLYW366/zcode-server-centos7/releases/download/v0.2.10/zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz.sha256
+   sha256sum -c zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz.sha256
+   tar -xzf zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz
+   cd zcode-server-centos7-0.2.10
    ```
 
 2. Download the official Source Server archive, then install and verify:
@@ -50,7 +50,7 @@ Complete the remote installation before connecting from Windows.
 
 ## Upgrade and maintenance
 
-Run these commands from the unpacked **0.2.9** tool directory.
+Run these commands from the unpacked **0.2.10** tool directory.
 
 ### Upgrade or repair
 
@@ -119,9 +119,9 @@ does not stop server processes or roll back the server version.
 
 Older ZCode versions use an earlier tool release; the linked README is the installation guide for that version.
 
-| ZCode | 4.2.0 | 4.1.2 | 4.0.0 | 3.19.1 | 3.18.2 | 3.17.2 | 3.17.1 | 3.16.3 | 3.16.2 |
+| ZCode | 4.2.1 | 4.2.0 | 4.1.2 | 4.0.0 | 3.19.1 | 3.18.2 | 3.17.2 | 3.17.1 | 3.16.3 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Tool release | [v0.2.8](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.8/README.md) | [v0.2.7](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.7/README.md) | [v0.2.6](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.6/README.md) | [v0.2.5](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.5/README.md) | [v0.2.4](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.4/README.md) | [v0.2.3](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.3/README.md) | [v0.2.2](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.2/README.md) | [v0.2.1](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.1/README.md) | [v0.2.0](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.0/README.md) |
+| Tool release | [v0.2.9](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.9/README.md) | [v0.2.8](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.8/README.md) | [v0.2.7](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.7/README.md) | [v0.2.6](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.6/README.md) | [v0.2.5](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.5/README.md) | [v0.2.4](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.4/README.md) | [v0.2.3](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.3/README.md) | [v0.2.2](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.2/README.md) | [v0.2.1](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.1/README.md) |
 
 Inspired by [vscode-server-centos7](https://github.com/MikeWang000000/vscode-server-centos7).
 Project management code uses the [MIT License](LICENSE). Runtime components
