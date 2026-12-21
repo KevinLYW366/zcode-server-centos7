@@ -68,10 +68,10 @@ jobs:
         if: ${{ hashFiles('report.md') != '' }}
         # The summary is a convenience: the report also travels as an artifact and into the pull request.
         run: |
-          if [ -z "${GITHUB_SUMMARY:-}" ]; then
-            echo "::warning::GITHUB_SUMMARY is not set; the report was not added to the job summary"
-          elif ! message=$(cat report.md 2>&1 >> "$GITHUB_SUMMARY"); then
-            echo "::warning::The report was not added to the job summary (in $(pwd), target $GITHUB_SUMMARY): $message"
+          if [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "::warning::GITHUB_STEP_SUMMARY is not set; the report was not added to the job summary"
+          elif ! message=$(cat report.md 2>&1 >> "$GITHUB_STEP_SUMMARY"); then
+            echo "::warning::The report was not added to the job summary (in $(pwd), target $GITHUB_STEP_SUMMARY): $message"
           fi
       - uses: actions/upload-artifact@v7
         if: ${{ hashFiles('report.json') != '' }}
