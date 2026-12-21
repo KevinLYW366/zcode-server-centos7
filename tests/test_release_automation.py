@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -477,6 +478,32 @@ class ReleaseTests(unittest.TestCase):
         for marker in ra.OPTION_MARKERS:
             self.assertIn('"%s"' % marker, source, marker)
         self.assertEqual(ra.expected_node_version(ROOT / "src/source_server.py"), "22.16.0")
+
+
+class GhOutputTests(unittest.TestCase):
+    """The Support ZCode workflow parses gh output with these scripts, never with jq filters."""
+
+    def helper(self, script, *args, **kwargs):
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / script)] + list(args),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+
+    def test_first_element_or_nothing(self):
+        first = lambda data, field: self.helper("json_first.py", field, input=data)
+        self.assertEqual(first(b'[{"number": 7}, {"number": 8}]', "number").stdout, b"7\n")
+        self.assertEqual(first(b'[{"databaseId": 12345}]', "databaseId").stdout, b"12345\n")
+        # An empty list means "not found"; a renamed field is an error and not an empty list.
+        self.assertEqual((first(b"[]", "number").returncode, first(b"[]", "number").stdout), (0, b""))
+        self.assertNotEqual(first(b'[{"id": 7}]', "number").returncode, 0)
+
+    def test_field_of_standard_input(self):
+        body = self.helper("json_field.py", "/dev/stdin", "body", input=b'{"body": "first\\nsecond"}')
+        self.assertEqual((body.returncode, body.stdout), (0, b"first\nsecond\n"))
+
+    def test_workflow_uses_no_jq_filters(self):
+        # gh prints null for the first element of an empty array, which looks like a found item.
+        workflow = (ROOT / ".github/workflows/support.yml").read_text(encoding="utf-8")
+        self.assertNotIn("--jq", workflow)
+        self.assertEqual(workflow.count("| python3 scripts/json_first.py"), 5)
 
 
 class RealArchiveTests(unittest.TestCase):

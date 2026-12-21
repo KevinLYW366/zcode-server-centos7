@@ -99,7 +99,8 @@ jobs:
           The pipeline stopped before changing anything. Adapt the release by hand following docs/UPGRADE_POLICY.md.
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          issue=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number')
+          # json_first.py prints nothing for an empty list; a jq filter would print null, which looks like a hit.
+          issue=$(gh issue list --search "is:open ${title#"[BOT] "} in:title" --json number | python3 scripts/json_first.py number)
           if [ -n "$issue" ]; then
             gh issue edit "$issue" --body "$body"
           else
@@ -162,7 +163,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Open or update the pull request
         run: |
-          pr=$(gh pr list --head bot --base main --state open --json number --jq '.[0].number')
+          pr=$(gh pr list --head bot --base main --state open --json number | python3 scripts/json_first.py number)
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --title "${{ steps.release.outputs.title }}" --body-file artifacts/report.md
           else
@@ -283,9 +284,9 @@ jobs:
           echo "tag=v$(python3 scripts/json_field.py compatibility.json tool_version)" >> "$GITHUB_OUTPUT"
       - name: Add the validation to the pull request
         run: |
-          number=$(gh pr list --head bot --base main --state open --json number --jq '.[0].number')
-          if [ -z "$number" ] || [ "$number" = "null" ]; then exit 0; fi
-          body=$(gh pr view "$number" --json body --jq .body)
+          number=$(gh pr list --head bot --base main --state open --json number | python3 scripts/json_first.py number)
+          if [ -z "$number" ]; then exit 0; fi
+          body=$(gh pr view "$number" --json body | python3 scripts/json_field.py /dev/stdin body)
           python3 - <<'PY' > artifacts/validation.md
           import json
           results = json.load(open("artifacts/results.json"))
@@ -344,7 +345,8 @@ jobs:
           commit=$(git rev-parse "$tag^{commit}")
           run_id=""
           for _ in $(seq 1 30); do
-            run_id=$(gh run list --workflow release.yml --commit "$commit" --json databaseId --jq '.[0].databaseId')
+            # The run does not exist yet in the first seconds after the dispatch; json_first.py keeps polling.
+            run_id=$(gh run list --workflow release.yml --commit "$commit" --json databaseId | python3 scripts/json_first.py databaseId)
             if [ -n "$run_id" ]; then break; fi
             sleep 10
           done
@@ -366,7 +368,7 @@ jobs:
           body="The run stopped after the pull request was prepared. The bot branch and the pull request were kept for inspection.
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          issue=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number')
+          issue=$(gh issue list --search "is:open ${title#"[BOT] "} in:title" --json number | python3 scripts/json_first.py number)
           if [ -n "$issue" ]; then
             gh issue edit "$issue" --body "$body"
           else
