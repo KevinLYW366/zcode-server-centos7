@@ -28,13 +28,18 @@ use the release tagged with that version.
    latest release:
 
    ```bash
-   tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
-     https://github.com/KevinLYW366/zcode-server-centos7/releases/latest | sed 's|.*/tag/||')
-   curl -fLO "https://github.com/KevinLYW366/zcode-server-centos7/releases/download/${tag}/zcode-server-centos7-${tag#v}-x86_64.tar.gz"{,.sha256}
-   sha256sum -c "zcode-server-centos7-${tag#v}-x86_64.tar.gz.sha256"
-   tar -xzf "zcode-server-centos7-${tag#v}-x86_64.tar.gz"
+   release=https://github.com/KevinLYW366/zcode-server-centos7/releases
+   tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${release}/latest" | sed 's|.*/tag/||')
+   bundle="zcode-server-centos7-${tag#v}-x86_64.tar.gz"
+   curl -fLO "${release}/download/${tag}/${bundle}"
+   curl -fLO "${release}/download/${tag}/${bundle}.sha256"
+   sha256sum -c "${bundle}.sha256"
+   tar -xzf "${bundle}"
    cd "zcode-server-centos7-${tag#v}"
    ```
+
+   `curl` needs one `-O` per file on CentOS 7, so the two downloads are
+   separate commands.
 
 2. Download the official Source Server archive pinned by this release, then
    install and verify. The URL comes from the bundled `compatibility.json`:
