@@ -441,6 +441,9 @@ class ReleaseTests(unittest.TestCase):
         record = self.text(self.record)
         self.assertIn("## Revalidation (2026-12-19)", record)
         self.assertIn("same-version repair from release %s" % self.previous["tag"], record)
+        # A revalidation may be the first publication of the pinned version, so the bundle may well be new.
+        self.assertIn("no new ZCode version is supported", record)
+        self.assertNotIn("bundle is unchanged", record)
         self.assertIn("Automated verification passed on 2026-12-19", self.text("docs/RELEASE_NOTES.md"))
         self.assert_helper_contract()
         self.assert_static_docs_unchanged()

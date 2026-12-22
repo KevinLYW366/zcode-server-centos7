@@ -849,7 +849,8 @@ def validation_markdown(report, results, date):
         "- %s" % upgrade_sentence(results),
         "",
         "The release bundle is built from the merged commit by the release workflow." if report["mode"] == "release"
-        else "The published release bundle is unchanged.", "Windows desktop acceptance was not performed; it is "
+        else "The official server archive and the pinned runtime are unchanged from the previous release; "
+             "no new ZCode version is supported.", "Windows desktop acceptance was not performed; it is "
         "not part of the release gate. Host reboot recovery is not tested.", ""])
 
 
