@@ -30,6 +30,8 @@ TREE_FILES = ("bin/zcode-centos7", "compatibility.json", "src/ssh_probe.sh", "RE
 # Version-specific facts belong to compatibility.json, the release notes and the validation record.
 VERSION_TOKEN = re.compile(r"ZCode[\s\n]+[34]\.\d+\.\d+|zcode-[34]\.\d+\.\d+|\bv[34]\.\d+\.\d+\b"
                            r"|ZCODE_\d+_\d+_\d+|\b0\.[12]\.\d+\b")
+# The releases numbered before the scheme of schema 3 were deleted; no document names them any more.
+DELETED_RELEASE = re.compile(r"Upgrading from|\bv0\.\d+\.\d+\b|\b0\.[12]\.\d+\b")
 # Paths the helper patches or loads; the automation must check the same ones.
 HELPER_PATHS = ra.PATCH_TARGETS + (
     "runtime/tools/ripgrep/rg", "runtime/node_modules/node-pty/lib/index.js",
@@ -347,6 +349,11 @@ class StaticDocsTests(unittest.TestCase):
             text = (ROOT / relative).read_text(encoding="utf-8")
             self.assertIsNone(VERSION_TOKEN.search(text), relative + ": " + str(VERSION_TOKEN.search(text)))
 
+    def test_generated_documents_name_no_deleted_release(self):
+        for relative in ("docs/RELEASE_NOTES.md", ra.RECORD):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIsNone(DELETED_RELEASE.search(text), relative + ": " + str(DELETED_RELEASE.search(text)))
+
     def test_release_script_names_the_release_like_the_automation(self):
         script = (ROOT / "scripts/build-release.sh").read_text(encoding="utf-8")
         for template in (ra.BUNDLE, "zcode-server-centos7-%s-compatibility.json", ra.DIRECTORY):
@@ -428,8 +435,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(meta["validation"]["pending"], ["client_probe_static_verification",
                                                          "isolated_source_server_integration",
                                                          "isolated_version_upgrade"])
+        # The notes name the ZCode version of the release, never an earlier release.
         notes = self.text("docs/RELEASE_NOTES.md")
-        self.assertIn("Upgrading from %s (ZCode %s):" % (self.previous["tag"], self.previous["zcode"]), notes)
+        self.assertIn("ZCode %s over SSH" % self.zcode, notes)
+        self.assertNotIn("Upgrading from", notes)
         self.assertIn(ra.VERIFICATION_PENDING, notes)
         ra.finalize_release(self.root, report, results("repair"), "2026-12-19")
         meta = ra.load_json(self.root / "compatibility.json")
@@ -465,9 +474,10 @@ class ReleaseTests(unittest.TestCase):
         # The release being replaced is the upgrade source of the next one.
         self.assertEqual(meta["previous_release"], ra.release_identity(self.zcode))
         notes = self.text("docs/RELEASE_NOTES.md")
+        self.assertIn("ZCode %s over SSH" % self.new_zcode, notes)
         self.assertIn(ra.BUNDLE % self.new_zcode, notes)
-        self.assertIn("Upgrading from %s (ZCode %s):" % (self.previous["tag"], self.previous["zcode"]), notes)
-        self.assertIn("<official %s archive>" % self.new_zcode, notes)
+        self.assertIn(ra.VERIFICATION_PENDING, notes)
+        self.assertNotIn("Upgrading from", notes)
         record = self.text(self.record)
         self.assertIn("# ZCode %s validation record" % self.new_zcode, record)
         self.assertIn("- All 13 ELF files are byte-identical", record)
@@ -493,8 +503,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(summary["tool_version"], later)
         meta = ra.load_json(self.root / "compatibility.json")
         self.assertEqual(meta["previous_release"], ra.release_identity(self.new_zcode))
-        self.assertIn("Upgrading from v%s (ZCode %s):" % (self.new_zcode, self.new_zcode),
-                      self.text("docs/RELEASE_NOTES.md"))
+        # The record names the release the new one was compared with.
+        self.assertIn("routine adaptation of the ZCode %s release" % self.new_zcode, self.text(self.record))
 
     def test_linux_only_release_records_the_missing_windows_check(self):
         report = synthetic_report("release", self.new_zcode, windows=False)
