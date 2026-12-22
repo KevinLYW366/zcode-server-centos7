@@ -24,9 +24,12 @@ spec = importlib.util.spec_from_file_location("release_automation", str(ROOT / "
 ra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ra)
 
-# Files prepare_release and finalize_release rewrite; copied from the real tree.
+# Files a run may rewrite and the static documents it must leave alone; copied from the real tree.
 TREE_FILES = ("bin/zcode-centos7", "compatibility.json", "src/ssh_probe.sh", "README.md",
-              "docs/RELEASE_NOTES.md", "docs/UPGRADE_POLICY.md", "docs/ZCODE_4_2_1_COMPATIBILITY.md")
+              "docs/RELEASE_NOTES.md", "docs/UPGRADE_POLICY.md", ra.RECORD)
+# Version-specific facts belong to compatibility.json, the release notes and the validation record.
+VERSION_TOKEN = re.compile(r"ZCode[\s\n]+[34]\.\d+\.\d+|zcode-[34]\.\d+\.\d+|\bv[34]\.\d+\.\d+\b"
+                           r"|ZCODE_\d+_\d+_\d+|\b0\.[12]\.\d+\b")
 # Paths the helper patches or loads; the automation must check the same ones.
 HELPER_PATHS = ra.PATCH_TARGETS + (
     "runtime/tools/ripgrep/rg", "runtime/node_modules/node-pty/lib/index.js",
@@ -40,12 +43,18 @@ def tree_meta():
     return ra.load_json(ROOT / "compatibility.json")
 
 
+def next_version(version):
+    """The next patch version: what a newer official ZCode release looks like."""
+    major, minor, patch = [int(part) for part in version.split(".")]
+    return "%d.%d.%d" % (major, minor, patch + 1)
+
+
 def results(kind="cross-version"):
     """Validation results of one pipeline run over the tree's current release."""
-    meta = tree_meta()
-    upgrade = {"kind": kind, "status": "passed", "from_tool": meta["tool_version"]}
+    previous = tree_meta()["previous_release"]
+    upgrade = {"kind": kind, "status": "passed", "from_release": previous["tag"]}
     if kind == "cross-version":
-        upgrade["from_zcode"] = meta["source_server"]["version"]
+        upgrade["from_zcode"] = previous["zcode"]
     return {"image": "centos:7", "kernel": "6.8.0-test", "runner": "test runner", "unit_tests": 3,
             "upgrade": upgrade}
 
@@ -115,13 +124,18 @@ def synthetic_report(mode, zcode, routine=True, probe_changed=False, windows=Tru
     package = {"url": "https://example.invalid/package", "sha256": "b" * 64}
     source = {"package": package, "asar_sha256": "c" * 64, "entry": "/out/host/index.js", "snippet_sha256": "d" * 64}
     executables = ra.load_json(ROOT / "compatibility.json")["source_server"]["executables"]
-    pinned = tree_meta()
+    pinned = tree_meta()["source_server"]
+    if zcode == pinned["version"]:
+        # A revalidation keeps the pinned archive: the report must describe exactly that one.
+        server = dict((key, pinned[key]) for key in ("version", "target", "size_bytes", "sha256", "url"))
+    else:
+        server = {"version": zcode, "target": "linux-x64", "size_bytes": 97769829, "sha256": "a" * 64,
+                  "url": "%s/%s/zcode-server-linux-x64.tar.gz" % (ra.CDN, zcode)}
     return {
         "schema_version": 1, "date": "2026-12-19", "mode": mode, "zcode_version": zcode, "routine": routine,
         "reasons": [] if routine else ["ELF files were added, removed or changed"],
-        "previous": {"tool_version": pinned["tool_version"], "zcode_version": pinned["source_server"]["version"]},
-        "server": {"version": zcode, "target": "linux-x64", "size_bytes": 97769829, "sha256": "a" * 64,
-                   "url": "%s/%s/zcode-server-linux-x64.tar.gz" % (ra.CDN, zcode)},
+        "previous": ra.previous_of(tree_meta()),
+        "server": server,
         "executables": executables,
         "archive": {"files": 9736, "files_added": ["a"] * 6, "files_removed": [], "files_changed": ["c"] * 56,
                     "elf_count": 13, "elf_added": [], "elf_removed": [], "elf_changed": [],
@@ -305,19 +319,41 @@ class DownloadTests(unittest.TestCase):
                 ra.download(url, self.target, size=500)
 
 
-class VersionTextTests(unittest.TestCase):
-    def test_next_tool_version(self):
-        self.assertEqual(ra.next_tool_version("0.2.9"), "0.2.10")
-        self.assertEqual(ra.next_tool_version("0.2.10"), "0.2.11")
-        self.assertEqual(ra.next_tool_version("0.3.0-rc.1"), "0.3.0")
+class TargetTests(unittest.TestCase):
+    """A release is identified by the ZCode version it supports, and is published once."""
 
-    def test_version_tokens_are_whole_and_may_chain(self):
-        text = "v0.2.8, 0.2.9-zcode-4.2.1-x86_64, 0.2.90, 10.2.9, 4.2.1.5 and 4.2.1."
-        shifted, counts = ra.shift_versions(text, [("0.2.9", "0.2.10", 1), ("0.2.8", "0.2.9", 1)])
-        self.assertEqual(shifted, "v0.2.9, 0.2.10-zcode-4.2.1-x86_64, 0.2.90, 10.2.9, 4.2.1.5 and 4.2.1.")
-        self.assertEqual(counts, [1, 1])
-        with self.assertRaisesRegex(ValueError, "at least 1"):
-            ra.shift_versions("nothing here", [("0.2.9", "0.2.10", 1)])
+    def test_release_identity(self):
+        self.assertEqual(ra.release_identity("4.2.1"), {
+            "tag": "v4.2.1", "zcode": "4.2.1", "bundle": "zcode-server-centos7-4.2.1-x86_64.tar.gz",
+            "directory": "zcode-server-centos7-4.2.1"})
+
+    def test_classify_target(self):
+        self.assertEqual(ra.classify_target("4.2.2", "4.2.1", True, False), "release")
+        self.assertEqual(ra.classify_target("4.3.0", "4.2.1", True, False), "release")
+        self.assertEqual(ra.classify_target("4.2.1", "4.2.1", False, True), "revalidation")
+        # The first publication of an already pinned version: the tag does not exist yet.
+        self.assertEqual(ra.classify_target("4.2.1", "4.2.1", True, False), "revalidation")
+        with self.assertRaisesRegex(ValueError, "already published"):
+            ra.classify_target("4.2.1", "4.2.1", True, True)
+        with self.assertRaisesRegex(ValueError, "older than the pinned release"):
+            ra.classify_target("4.2.0", "4.2.1", False, False)
+
+
+class StaticDocsTests(unittest.TestCase):
+    """README and the upgrade policy carry no version; a release never edits them."""
+
+    def test_static_documents_name_no_version(self):
+        for relative in ("README.md", "docs/UPGRADE_POLICY.md"):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIsNone(VERSION_TOKEN.search(text), relative + ": " + str(VERSION_TOKEN.search(text)))
+
+    def test_release_script_names_the_release_like_the_automation(self):
+        script = (ROOT / "scripts/build-release.sh").read_text(encoding="utf-8")
+        for template in (ra.BUNDLE, "zcode-server-centos7-%s-compatibility.json", ra.DIRECTORY):
+            self.assertIn(template.replace("%s", "${VERSION}"), script, template)
+        self.assertIn("/%s" % ra.RECORD, script)
+        self.assertNotIn("LEGACY.md", script)
+        self.assertNotIn("docs/archive", script)
 
 
 class ReleaseTests(unittest.TestCase):
@@ -326,17 +362,24 @@ class ReleaseTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         for relative in TREE_FILES:
             write(self.root / relative, (ROOT / relative).read_bytes())
+        os.chmod(str(self.root / "bin/zcode-centos7"), 0o755)
         meta = tree_meta()
-        self.tool, self.zcode = meta["tool_version"], meta["source_server"]["version"]
-        self.new_tool, self.new_zcode = ra.next_tool_version(self.tool), ra.next_tool_version(self.zcode)
-        self.record = "docs/ZCODE_%s_COMPATIBILITY.md" % ra.underscore(self.zcode)
-        self.new_record = "docs/ZCODE_%s_COMPATIBILITY.md" % ra.underscore(self.new_zcode)
+        # The release version is the supported ZCode version.
+        self.zcode = meta["source_server"]["version"]
+        self.assertEqual(meta["tool_version"], self.zcode)
+        self.previous = meta["previous_release"]
+        self.new_zcode = next_version(self.zcode)
+        self.record = ra.RECORD
 
     def tearDown(self):
         self.temp.cleanup()
 
     def text(self, relative):
         return (self.root / relative).read_text(encoding="utf-8")
+
+    def assert_static_docs_unchanged(self):
+        for relative in ("README.md", "docs/UPGRADE_POLICY.md", "bin/zcode-centos7"):
+            self.assertEqual((self.root / relative).read_bytes(), (ROOT / relative).read_bytes(), relative)
 
     def assert_helper_contract(self):
         # The same rules tests/test_source_server.py applies to the tree: the pipeline runs make test on
@@ -351,61 +394,63 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(all(entry["status"] != "pending" for entry in entries))
         else:
             self.assertNotIn(version, meta["verified_zcode_versions"])
-        # A release prepared by the pipeline never carries a confirmation over to the new tool version.
+        # A release prepared by the pipeline never carries a confirmation over to the next release.
         self.assertEqual(meta["validation"]["desktop_acceptance"]["status"], "not-performed")
         self.assertEqual(meta["validation"]["host_reboot"]["status"], "excluded-by-user")
         self.assertEqual(ra.digest_file(self.root / "src/ssh_probe.sh"), meta["probe_sha256"])
-        self.assertIn('readonly PROGRAM_VERSION="%s"' % meta["tool_version"], self.text("bin/zcode-centos7"))
+        reported = subprocess.check_output([str(self.root / "bin/zcode-centos7"), "--version"]).decode().split()
+        self.assertEqual(reported, ["zcode-centos7", meta["tool_version"]])
 
     def test_a_new_release_does_not_inherit_the_desktop_acceptance(self):
         meta = tree_meta()
         meta["validation"]["desktop_acceptance"] = {"status": "user-confirmed", "date": "2026-12-22",
                                                     "note": "Confirmed for the released tool version."}
         write(self.root / "compatibility.json", json.dumps(meta, indent=2).encode())
-        report = synthetic_report("maintenance", self.zcode)
+        report = synthetic_report("revalidation", self.zcode)
         ra.prepare_release(self.root, report, "2026-12-23")
         entry = ra.load_json(self.root / "compatibility.json")["validation"]["desktop_acceptance"]
         self.assertEqual((entry["status"], entry["date"]), ("not-performed", "2026-12-23"))
         ra.finalize_release(self.root, report, results("repair"), "2026-12-23")
         self.assertEqual(ra.load_json(self.root / "compatibility.json")["validation"]["desktop_acceptance"], entry)
 
-    def test_maintenance_release_bumps_the_tool_and_keeps_the_server(self):
-        report = synthetic_report("maintenance", self.zcode)
+    def test_revalidation_keeps_the_release_and_the_server(self):
+        report = synthetic_report("revalidation", self.zcode)
         summary = ra.prepare_release(self.root, report, "2026-12-19")
         self.assert_helper_contract()
-        self.assertEqual(summary["tool_version"], self.new_tool)
+        self.assert_static_docs_unchanged()
+        self.assertEqual(summary["tool_version"], self.zcode)
         meta = ra.load_json(self.root / "compatibility.json")
         self.assertEqual((meta["status"], meta["tool_version"], meta["source_server"]["version"]),
-                         ("candidate", self.new_tool, self.zcode))
-        # Nothing is verified for a new tool version until the pipeline has passed.
+                         ("candidate", self.zcode, self.zcode))
+        self.assertEqual(meta["previous_release"], self.previous)
+        # Nothing is verified again until the pipeline has passed.
         self.assertEqual(meta["verified_zcode_versions"], [])
         self.assertEqual(meta["validation"]["pending"], ["client_probe_static_verification",
                                                          "isolated_source_server_integration",
                                                          "isolated_version_upgrade"])
-        self.assertIn('readonly PROGRAM_VERSION="%s"' % self.new_tool, self.text("bin/zcode-centos7"))
-        readme = self.text("README.md")
-        older = [item["zcode"] for item in tree_meta()["previous_releases"][:ra.MAX_PREVIOUS_RELEASES - 1]]
-        self.assertIn("| ZCode | %s |" % " | ".join([self.zcode] + older), readme)
-        self.assertIn("[v%s](%s/blob/v%s/README.md)" % (self.tool, ra.GITHUB, self.tool), readme)
         notes = self.text("docs/RELEASE_NOTES.md")
-        self.assertIn("Upgrading from %s / ZCode %s:" % (self.tool, self.zcode), notes)
+        self.assertIn("Upgrading from %s (ZCode %s):" % (self.previous["tag"], self.previous["zcode"]), notes)
         self.assertIn(ra.VERIFICATION_PENDING, notes)
         ra.finalize_release(self.root, report, results("repair"), "2026-12-19")
         meta = ra.load_json(self.root / "compatibility.json")
         self.assertEqual((meta["status"], meta["verified_zcode_versions"]), ("stable", [self.zcode]))
+        # A published release is what the next run starts from.
+        self.assertEqual(meta["previous_release"], ra.release_identity(self.zcode))
         self.assertEqual(meta["validation"]["pending"], [])
         self.assertEqual(meta["validation"]["isolated_version_upgrade"]["status"], "passed")
         record = self.text(self.record)
-        self.assertIn("## Maintenance release %s (2026-12-19)" % self.new_tool, record)
-        self.assertIn("same-version repair from tool %s" % self.tool, record)
+        self.assertIn("## Revalidation (2026-12-19)", record)
+        self.assertIn("same-version repair from release %s" % self.previous["tag"], record)
         self.assertIn("Automated verification passed on 2026-12-19", self.text("docs/RELEASE_NOTES.md"))
         self.assert_helper_contract()
+        self.assert_static_docs_unchanged()
 
     def test_release_pins_the_new_version_and_regenerates_the_probe(self):
         report = synthetic_report("release", self.new_zcode, probe_changed=True)
         summary = ra.prepare_release(self.root, report, "2026-12-19")
-        self.assertEqual((summary["tool_version"], summary["zcode_version"]), (self.new_tool, self.new_zcode))
+        self.assertEqual((summary["tool_version"], summary["zcode_version"]), (self.new_zcode, self.new_zcode))
         self.assert_helper_contract()
+        self.assert_static_docs_unchanged()
         meta = ra.load_json(self.root / "compatibility.json")
         self.assertEqual((meta["candidate_zcode_versions"], meta["client"]["version"],
                           meta["source_server"]["version"]), ([self.new_zcode], self.new_zcode, self.new_zcode))
@@ -414,50 +459,39 @@ class ReleaseTests(unittest.TestCase):
                          ("c" * 64, "b" * 64))
         self.assertEqual((self.root / "src/ssh_probe.sh").read_text(encoding="utf-8"), report["probe"]["text"] + "\n")
         self.assertEqual(meta["probe_sha256"], ra.digest_file(self.root / "src/ssh_probe.sh"))
-        self.assertEqual(meta["previous_releases"][0], {"zcode": self.zcode, "tool": self.tool})
-        readme = self.text("README.md")
-        self.assertIn("Release **%s** supports **Windows x64 ZCode %s**" % (self.new_tool, self.new_zcode), readme)
-        self.assertIn("releases/%s/zcode-server-linux-x64.tar.gz" % self.new_zcode, readme)
-        self.assertIn("(%s)" % self.new_record, readme)
+        # The release being replaced is the upgrade source of the next one.
+        self.assertEqual(meta["previous_release"], ra.release_identity(self.zcode))
         notes = self.text("docs/RELEASE_NOTES.md")
-        self.assertIn("Upgrading from %s / ZCode %s:" % (self.tool, self.zcode), notes)
+        self.assertIn(ra.BUNDLE % self.new_zcode, notes)
+        self.assertIn("Upgrading from %s (ZCode %s):" % (self.previous["tag"], self.previous["zcode"]), notes)
         self.assertIn("<official %s archive>" % self.new_zcode, notes)
-        policy = self.text("docs/UPGRADE_POLICY.md")
-        self.assertIn("The **%s** release supports Windows x64 ZCode\n**%s**" % (self.new_tool, self.new_zcode), policy)
-        self.assertIn("upgrade source for `%s` is tool `%s` with ZCode\n%s." % (self.new_tool, self.tool, self.zcode),
-                      policy)
-        self.assertIn("[ZCode %s validation record](%s)" % (self.new_zcode, os.path.basename(self.new_record)), policy)
-        record = self.text(self.new_record)
-        self.assertIn("# ZCode %s compatibility" % self.new_zcode, record)
+        record = self.text(self.record)
+        self.assertIn("# ZCode %s validation record" % self.new_zcode, record)
         self.assertIn("- All 13 ELF files are byte-identical", record)
         self.assertIn("6 added, 0 removed, 56 changed in place", record)
         ra.finalize_release(self.root, report, results(), "2026-12-19")
-        record = self.text(self.new_record)
+        record = self.text(self.record)
         self.assertNotIn("Pending:", record)
-        self.assertIn("real upgrade from tool %s with ZCode %s" % (self.tool, self.zcode), record)
+        self.assertIn("real upgrade from release %s with ZCode %s" % (self.previous["tag"], self.previous["zcode"]),
+                      record)
         self.assert_helper_contract()
+        self.assert_static_docs_unchanged()
         self.assertEqual(ra.load_json(self.root / "compatibility.json")["verified_zcode_versions"], [self.new_zcode])
 
-    def test_release_after_a_maintenance_release(self):
-        # The two previous tool releases then support the same ZCode version.
-        maintenance = synthetic_report("maintenance", self.zcode)
-        ra.prepare_release(self.root, maintenance, "2026-12-19")
-        ra.finalize_release(self.root, maintenance, results("repair"), "2026-12-19")
-        report = synthetic_report("release", self.new_zcode, probe_changed=True)
-        report["previous"] = {"tool_version": self.new_tool, "zcode_version": self.zcode}
-        later = ra.next_tool_version(self.new_tool)
-        summary = ra.prepare_release(self.root, report, "2026-12-19")
+    def test_next_release_upgrades_from_the_release_just_published(self):
+        first = synthetic_report("release", self.new_zcode)
+        ra.prepare_release(self.root, first, "2026-12-19")
+        ra.finalize_release(self.root, first, results(), "2026-12-19")
+        later = next_version(self.new_zcode)
+        second = synthetic_report("release", later)
+        # Classified against the tree the first release left behind.
+        second["previous"] = ra.previous_of(ra.load_json(self.root / "compatibility.json"))
+        summary = ra.prepare_release(self.root, second, "2026-12-20")
         self.assertEqual(summary["tool_version"], later)
         meta = ra.load_json(self.root / "compatibility.json")
-        self.assertEqual(meta["previous_releases"][:2], [{"zcode": self.zcode, "tool": self.new_tool},
-                                                         {"zcode": self.zcode, "tool": self.tool}])
-        self.assertIn("Release **%s** supports **Windows x64 ZCode %s**" % (later, self.new_zcode),
-                      self.text("README.md"))
-        policy = self.text("docs/UPGRADE_POLICY.md")
-        self.assertIn("The **%s** release supports Windows x64 ZCode\n**%s**" % (later, self.new_zcode), policy)
-        self.assertIn("upgrade source for `%s` is tool `%s` with ZCode\n%s." % (later, self.new_tool, self.zcode),
-                      policy)
-        self.assertIn("[ZCode %s validation record](%s)" % (self.new_zcode, os.path.basename(self.new_record)), policy)
+        self.assertEqual(meta["previous_release"], ra.release_identity(self.new_zcode))
+        self.assertIn("Upgrading from v%s (ZCode %s):" % (self.new_zcode, self.new_zcode),
+                      self.text("docs/RELEASE_NOTES.md"))
 
     def test_linux_only_release_records_the_missing_windows_check(self):
         report = synthetic_report("release", self.new_zcode, windows=False)
@@ -470,12 +504,20 @@ class ReleaseTests(unittest.TestCase):
     def test_unroutine_or_stale_reports_are_refused(self):
         with self.assertRaisesRegex(ValueError, "manual adaptation"):
             ra.prepare_release(self.root, synthetic_report("release", self.new_zcode, routine=False), "2026-12-19")
-        stale = synthetic_report("maintenance", self.zcode)
-        stale["previous"]["tool_version"] = "0.0.1"
+        stale = synthetic_report("revalidation", self.zcode)
+        stale["previous"]["tag"] = "v0.0.1"
         with self.assertRaisesRegex(ValueError, "different tree state"):
             ra.prepare_release(self.root, stale, "2026-12-19")
+        report = synthetic_report("revalidation", self.zcode)
+        ra.prepare_release(self.root, report, "2026-12-19")
+        foreign = synthetic_report("revalidation", self.zcode)
+        foreign["server"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "does not pin the official archive"):
+            ra.finalize_release(self.root, foreign, results("repair"), "2026-12-19")
+        ra.finalize_release(self.root, report, results("repair"), "2026-12-19")
+        # A stable tree is no longer the candidate.
         with self.assertRaisesRegex(ValueError, "not the candidate"):
-            ra.finalize_release(self.root, synthetic_report("maintenance", self.zcode), results("repair"), "2026-12-19")
+            ra.finalize_release(self.root, report, results("repair"), "2026-12-19")
 
     def test_helper_constants_match_the_helper_source(self):
         # The helper quotes native modules relative to runtime/node_modules.

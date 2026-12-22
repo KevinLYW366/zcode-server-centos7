@@ -2,13 +2,16 @@
 """Release automation for new ZCode versions.
 
     release_automation.py probe     --asar PATH [--json PATH] [--write-fixture]
-    release_automation.py classify  --zcode-version V --work DIR --report PATH
+    release_automation.py classify  --zcode-version V --work DIR --report PATH [--publish] [--published]
     release_automation.py prepare   --report PATH [--date YYYY-MM-DD] [--output PATH]
     release_automation.py finalize  --report PATH --results PATH [--date YYYY-MM-DD]
 
 Downloaded packages are untrusted input and are only read as data. The single
 executed piece is a bounded string builder evaluated by scripts/probe_sandbox.js
 in an empty context.
+
+A release is identified by the ZCode version it supports: tag v<version>, bundle
+zcode-server-centos7-<version>-x86_64.tar.gz and tool_version in compatibility.json.
 """
 
 import argparse
@@ -32,6 +35,8 @@ SANDBOX = ROOT / "scripts" / "probe_sandbox.js"
 CDN = "https://cdn-zcode.z.ai/zcode/electron/releases"
 GITHUB = "https://github.com/KevinLYW366/zcode-server-centos7"
 SERVER_TARGET = "linux-x64"
+BUNDLE = "zcode-server-centos7-%s-x86_64.tar.gz"
+DIRECTORY = "zcode-server-centos7-%s"
 DESKTOP_PACKAGES = {"windows": "windows-x64/ZCode-{version}-win-x64.exe",
                     "linux": "linux-x64/ZCode-{version}-linux-x64.rpm"}
 # Mirror the helper's exact patch targets and load-checked native modules;
@@ -44,8 +49,9 @@ REQUIRED_PATHS = PATCH_TARGETS + (
     "runtime/node_modules/unsafe-pointer/prebuilds/linux-x64/unsafe-pointer.glibc.node",
     "runtime/node_modules/@napi-rs/keyring-linux-x64-gnu/keyring.linux-x64-gnu.node")
 OPTION_MARKERS = ("--from-archive", "--prepare-credentials", "--server-root", "--allow-downgrade", "--daemon", "--json")
-MAX_PREVIOUS_RELEASES = 9
 PROBE_FIXTURE = "src/ssh_probe.sh"
+# The validation record of the release this tree is; each git tag keeps its own copy.
+RECORD = "docs/VALIDATION.md"
 PROBE_BUILDER = "buildSourceServerProbeCommand"
 PROBE_QUOTE = "quotePosixShellArg"
 PROBE_WRAPPER = "buildPosixShellExecCommand"
@@ -496,10 +502,10 @@ def probe_summary(result):
 
 
 def render_report(report):
-    lines = ["# ZCode %s: %s release" % (report["zcode_version"], report["mode"]), "",
-             "Routine: **%s**. Previous tool %s supports ZCode %s." % (
-                 "yes" if report["routine"] else "no", report["previous"]["tool_version"],
-                 report["previous"]["zcode_version"]), ""]
+    lines = ["# ZCode %s: %s" % (report["zcode_version"], report["mode"]), "",
+             "Routine: **%s**. Previous release %s supports ZCode %s." % (
+                 "yes" if report["routine"] else "no", report["previous"]["tag"],
+                 report["previous"]["zcode"]), ""]
     if report["reasons"]:
         lines += ["## Needs adaptation", ""] + ["- " + reason for reason in report["reasons"]] + [""]
     probe = report["probe"]
@@ -518,7 +524,7 @@ def render_report(report):
                   "- %d bytes, SHA-256 `%s`" % (report["server"]["size_bytes"], report["server"]["sha256"]), ""]
     facts = report["archive"]
     if facts:
-        lines += ["## Archive comparison with %s" % report["previous"]["zcode_version"], "",
+        lines += ["## Archive comparison with %s" % report["previous"]["zcode"], "",
                   "- ELF files: %d, added %d, removed %d, changed %d." % (
                       facts["elf_count"], len(facts["elf_added"]), len(facts["elf_removed"]), len(facts["elf_changed"])),
                   "- Files: %d total, %d added, %d removed, %d changed in place." % (
@@ -537,9 +543,8 @@ def command_classify(args):
     work.mkdir(parents=True, exist_ok=True)
     meta = load_json(ROOT / "compatibility.json")
     report = {"schema_version": 1, "date": time.strftime("%Y-%m-%d", time.gmtime()),
-              "mode": "maintenance" if version == meta["source_server"]["version"] else "release",
-              "zcode_version": version,
-              "previous": {"tool_version": meta["tool_version"], "zcode_version": meta["source_server"]["version"]},
+              "mode": classify_target(version, meta["source_server"]["version"], args.publish, args.published),
+              "zcode_version": version, "previous": previous_of(meta),
               "server": None, "archive": None, "reasons": []}
     descriptor_url = "%s/%s/source-server-release.json" % (CDN, version)
     report["descriptor"] = fetch_json(descriptor_url)
@@ -549,7 +554,9 @@ def command_classify(args):
         if Path(server["path"]).stat().st_size != server["size_bytes"] or digest_file(server["path"]) != server["sha256"]:
             raise ValueError("The provided server archive does not match the official descriptor")
     report["server"] = server
-    # A maintenance release keeps the pinned server archive and only rechecks the client.
+    if report["mode"] == "revalidation" and server["sha256"] != meta["source_server"]["sha256"]:
+        report["reasons"].append("The official archive of the pinned version was published again with another hash")
+    # A revalidation keeps the pinned server archive and only rechecks the client.
     linux = desktop_probe("linux", version, work, args.linux_package)
     windows = None
     try:
@@ -590,56 +597,46 @@ def command_classify(args):
     write_text(args.report, text)
     if args.markdown:
         write_text(args.markdown, render_report(report))
-    print("ZCode %s: %s release, routine=%s" % (version, report["mode"], report["routine"]))
+    print("ZCode %s: %s, routine=%s" % (version, report["mode"], report["routine"]))
     return 0
 
 
 # ---------------------------------------------------------------- release preparation
 
-def next_tool_version(version):
-    """Return the next patch version; an unfinished candidate keeps its base."""
-    if "-" in version:
-        return version.split("-")[0]
-    major, minor, patch = [int(part) for part in version.split(".")]
-    return "%d.%d.%d" % (major, minor, patch + 1)
+def version_key(version):
+    return tuple(int(part) for part in version.split("."))
 
 
-def underscore(version):
-    return version.replace(".", "_")
+def release_identity(version):
+    """The tag, bundle and top-level directory of the release for a ZCode version."""
+    return {"tag": "v" + version, "zcode": version, "bundle": BUNDLE % version, "directory": DIRECTORY % version}
 
 
-def replace_version(text, old, new):
-    """Replace whole dotted version tokens such as v0.2.9 or 4.2.1-x86, never 0.2.90."""
-    return re.subn(r"(?<![0-9.])%s(?![0-9]|\.[0-9])" % re.escape(old), new, text)
+def previous_of(meta):
+    """The published release a run upgrades or repairs from, as the report names it.
 
-
-def shift_versions(text, shifts):
-    """Apply version replacements that may chain (0.2.8 -> 0.2.9 -> 0.2.10) safely.
-
-    Each shift is (old, new, minimum occurrences). A token that occurs less
-    often than its minimum means the document drifted from the expected shape.
+    finalize leaves the published release itself here, so the next run starts from it;
+    a candidate tree still names the release it replaces.
     """
-    staged = []
-    for old, new, minimum in shifts:
-        text, count = replace_version(text, old, "\x00%d\x00" % len(staged))
-        if count < minimum:
-            raise ValueError("Expected %s at least %d time(s) in the document" % (old, minimum))
-        staged.append((new, count))
-    for index, (new, _) in enumerate(staged):
-        text = text.replace("\x00%d\x00" % index, new)
-    return text, [count for _, count in staged]
+    return dict(meta["previous_release"], tool_version=meta["tool_version"])
 
 
-RELEASE_TABLE = re.compile(r"\| ZCode \|[^\n]*\n\| --- \|[^\n]*\n\| Tool release \|[^\n]*\n")
-# The one sentence of docs/UPGRADE_POLICY.md that names the previous release's ZCode version.
-UPGRADE_SOURCE = re.compile(r"The verified stable upgrade source for `[^`\n]+` is tool `[^`\n]+` with ZCode\s+[0-9.]+\.")
+def classify_target(version, pinned, publish, published):
+    """Return the run mode for a ZCode version, or refuse it.
 
-
-def render_release_table(previous):
-    cells = [item["zcode"] for item in previous]
-    links = ["[v%s](%s/blob/v%s/README.md)" % (item["tool"], GITHUB, item["tool"]) for item in previous]
-    return "| ZCode | %s |\n| --- | %s |\n| Tool release | %s |\n" % (
-        " | ".join(cells), " | ".join(["---"] * len(cells)), " | ".join(links))
+    A newer version is a release. The pinned version is only revalidated, and
+    publishing it is refused once its tag exists: a published version is never
+    released twice. An older version is always refused; the workflow only moves
+    forward.
+    """
+    if version_key(version) < version_key(pinned):
+        raise ValueError("ZCode %s is older than the pinned release %s" % (version, pinned))
+    if version != pinned:
+        return "release"
+    if publish and published:
+        raise ValueError("ZCode %s is already published as v%s; the pinned version is only revalidated in a dry run"
+                         % (version, version))
+    return "revalidation"
 
 
 def probe_sources(report):
@@ -671,7 +668,7 @@ def pending_validation(meta, date):
         "client_probe_static_verification": pending(),
         "isolated_source_server_integration": pending(),
         "isolated_version_upgrade": pending(),
-        # Every tool version needs its own confirmation; an earlier one stays in the version's record.
+        # Every release needs its own confirmation; an earlier one stays in the release's record.
         "desktop_acceptance": {"status": "not-performed", "date": date,
                                "note": "Windows desktop acceptance is not part of the automated release gate."},
         "host_reboot": meta["validation"].get("host_reboot", {
@@ -681,14 +678,15 @@ def pending_validation(meta, date):
                     "isolated_version_upgrade"]}
 
 
-def record_markdown(report, date, tool, runtime_id):
+def record_markdown(report, date, runtime_id):
     server, probe, facts, previous = report["server"], report["probe"], report["archive"], report["previous"]
     added, removed, changed = (len(facts[k]) for k in ("files_added", "files_removed", "files_changed"))
     return "\n".join([
-        "# ZCode %s compatibility" % report["zcode_version"], "",
-        "Investigation date: %s. Generated by the release automation; candidate tool version %s." % (date, tool),
+        "# ZCode %s validation record" % report["zcode_version"], "",
+        "Investigation date: %s. Generated by the release automation for release v%s." % (
+            date, report["zcode_version"]),
         "This is a routine adaptation of the %s workflow for the new ZCode %s release." % (
-            previous["zcode_version"], report["zcode_version"]), "",
+            previous["zcode"], report["zcode_version"]), "",
         "## Pinned inputs", "",
         "- [Official release descriptor](%s/%s/source-server-release.json)." % (CDN, report["zcode_version"]),
         "- [Official Linux x64 archive](%s)." % server["url"],
@@ -698,7 +696,7 @@ def record_markdown(report, date, tool, runtime_id):
         "## Client SSH probe", "",
         probe_statement(report), "",
         "## Archive comparison", "",
-        "A file-by-file comparison with the official %s archive found:" % previous["zcode_version"], "",
+        "A file-by-file comparison with the official %s archive found:" % previous["zcode"], "",
         "- All %d ELF files are byte-identical; none was added or removed. The exact patch targets keep the "
         "hashes pinned in [compatibility.json](../compatibility.json)." % facts["elf_count"],
         "- `bin/zcode` is byte-identical; the startup chain is unchanged.",
@@ -715,11 +713,11 @@ def record_markdown(report, date, tool, runtime_id):
         "Pending: filled in by the release pipeline after the CentOS 7 container integration.", ""])
 
 
-def maintenance_markdown(report, date, tool):
+def revalidation_markdown(report, date):
     return "\n".join([
-        "", "## Maintenance release %s (%s)" % (tool, date), "",
+        "", "## Revalidation (%s)" % date, "",
         "Generated by the release automation. The official %s server archive and the pinned runtime are "
-        "unchanged. %s" % (report["zcode_version"], probe_statement(report)), "",
+        "unchanged; no new ZCode version is supported. %s" % (report["zcode_version"], probe_statement(report)), "",
         "### Validation", "",
         "Pending: filled in by the release pipeline after the CentOS 7 container integration.", ""])
 
@@ -727,7 +725,7 @@ def maintenance_markdown(report, date, tool):
 VERIFICATION_PENDING = "Automated verification is pending in the release pipeline."
 
 
-def release_notes(tool, zcode, previous, verification):
+def release_notes(zcode, previous, verification):
     """Render docs/RELEASE_NOTES.md; it is published verbatim by the release workflow."""
     return "\n".join([
         "<!-- Release notes are generated by scripts/release_automation.py and published verbatim",
@@ -737,22 +735,20 @@ def release_notes(tool, zcode, previous, verification):
         "Windows x64 ZCode %s over SSH to CentOS 7 x86-64, with the bundled private runtime. No root "
         "access is required; the Windows client stays unchanged." % zcode,
         "",
-        "Download `zcode-server-centos7-%s-zcode-%s-x86_64.tar.gz` (+ `.sha256`) and follow the "
-        "[installation guide](%s/blob/v%s/README.md#quick-start)." % (tool, zcode, GITHUB, tool),
+        "Download `%s` (+ `.sha256`) and follow the "
+        "[installation guide](%s/blob/v%s/README.md#quick-start)." % (BUNDLE % zcode, GITHUB, zcode),
         "",
-        "Upgrading from %s / ZCode %s: finish remote tasks, disconnect the desktop, then run "
+        "Upgrading from %s (ZCode %s): finish remote tasks, disconnect the desktop, then run "
         "`source-server repair --archive <official %s archive>`, `verify`, and `status --json` with "
-        "this tool. Reconnect from Windows %s only after status reports `\"ready\": true`." % (
-            previous["tool"], previous["zcode"], zcode, zcode),
+        "this release. Reconnect from Windows %s only after status reports `\"ready\": true`." % (
+            previous["tag"], previous["zcode"], zcode, zcode),
         "",
         verification,
         "",
-        "Details: [validation record](%s/blob/v%s/docs/ZCODE_%s_COMPATIBILITY.md) · "
-        "[upgrade policy](%s/blob/v%s/docs/UPGRADE_POLICY.md)." % (GITHUB, tool, underscore(zcode), GITHUB, tool),
+        "Details: [validation record](%s/blob/v%s/%s) · "
+        "[upgrade policy](%s/blob/v%s/docs/UPGRADE_POLICY.md)." % (GITHUB, zcode, RECORD, GITHUB, zcode),
         "",
-        "Other clients: find your ZCode version under [previous releases](%s/releases), where each release "
-        "is titled with the ZCode version it supports. The legacy fixed layout (`0.1.x`) uses "
-        "[v0.1.0](%s/releases/tag/v0.1.0)." % (GITHUB, GITHUB),
+        "Other ZCode versions: use the release tagged with that version under [releases](%s/releases)." % GITHUB,
         ""])
 
 
@@ -763,26 +759,26 @@ def verification_line(report, results, date):
     return ("Automated verification passed on %s: the SSH probe extracted statically from %s, the integration "
             "suite in a CentOS 7 container, and %s. Windows desktop acceptance was not performed.") % (
         date, source, "a same-version repair" if upgrade == "repair" else "an upgrade from the previous "
-        "published tool")
+        "published release")
 
 
 def prepare_release(root, report, date):
-    """Rewrite the tree at root for the release described by report."""
+    """Rewrite the release data at root for the run described by report.
+
+    README.md and docs/UPGRADE_POLICY.md carry no version and are never
+    modified: a run changes the metadata, the probe fixture and the generated
+    documents only.
+    """
     root = Path(root)
     if not report["routine"]:
         raise ValueError("The release needs manual adaptation: " + "; ".join(report["reasons"]))
     meta = load_json(root / "compatibility.json")
-    old_tool, old_zcode = meta["tool_version"], meta["source_server"]["version"]
-    if report["previous"] != {"tool_version": old_tool, "zcode_version": old_zcode}:
+    if report["previous"] != previous_of(meta):
         raise ValueError("The report was classified against a different tree state")
+    old_zcode = meta["source_server"]["version"]
     release = report["mode"] == "release"
-    tool, zcode = next_tool_version(old_tool), report["zcode_version"]
+    zcode = report["zcode_version"]
 
-    cli = root / "bin/zcode-centos7"
-    text, count = re.subn(r'(readonly PROGRAM_VERSION=")[^"]+(")', r"\g<1>%s\g<2>" % tool, read_text(cli))
-    if count != 1:
-        raise ValueError("The CLI version constant was not found exactly once")
-    write_text(cli, text)
     if report["probe"]["changed"]:
         write_text(root / PROBE_FIXTURE, report["probe"]["text"] + "\n")
     if digest_file(root / PROBE_FIXTURE) != report["probe"]["sha256"]:
@@ -792,9 +788,9 @@ def prepare_release(root, report, date):
         for key in ("version", "target", "size_bytes", "sha256", "url"):
             meta["source_server"][key] = report["server"][key]
         meta["source_server"]["executables"] = report["executables"]
-    meta["tool_version"], meta["status"] = tool, "candidate"
-    # Nothing is verified for a new tool version until the pipeline passes, not even in a
-    # maintenance release that keeps the previously verified ZCode version.
+    meta["tool_version"], meta["status"] = zcode, "candidate"
+    # Nothing is verified for the candidate until the pipeline passes, not even in a
+    # revalidation that keeps the previously verified ZCode version.
     meta["verified_zcode_versions"] = []
     meta["candidate_zcode_versions"] = [zcode]
     meta["client"]["version"] = zcode
@@ -806,37 +802,23 @@ def prepare_release(root, report, date):
     statement = probe_statement(report)
     meta["limitations"][0] = "Pin the desktop to ZCode %s; the probe cannot identify the client version." % zcode
     meta["limitations"][2] = statement[0].lower() + statement[1:]
-    previous = [{"zcode": old_zcode, "tool": old_tool}] + (meta.get("previous_releases") or [])[:MAX_PREVIOUS_RELEASES - 1]
-    meta["previous_releases"] = previous
+    if release:
+        # While the tree is a candidate, the release it replaces is the upgrade source.
+        meta["previous_release"] = release_identity(old_zcode)
     save_json(root / "compatibility.json", meta)
+    # The CLI reports the release version from the metadata it ships with.
+    reported = run([root / "bin" / "zcode-centos7", "--version"]).split()
+    if reported != ["zcode-centos7", meta["tool_version"]]:
+        raise ValueError("The CLI reports %s, not the release version %s" % (" ".join(reported), meta["tool_version"]))
 
-    common = [(old_tool, tool, 1)]
+    write_text(root / "docs/RELEASE_NOTES.md", release_notes(zcode, report["previous"], VERIFICATION_PENDING))
+    record = root / RECORD
     if release:
-        common += [(old_zcode, zcode, 1), (underscore(old_zcode), underscore(zcode), 1)]
-    readme, _ = shift_versions(read_text(root / "README.md"), common)
-    # The release table is regenerated, so its cells must not be shifted.
-    readme, count = RELEASE_TABLE.subn(lambda match: render_release_table(previous), readme)
-    if count != 1:
-        raise ValueError("The README release table was not found exactly once")
-    write_text(root / "README.md", readme)
-    text, _ = shift_versions(read_text(root / "docs/UPGRADE_POLICY.md"), common)
-    # The upgrade source is rewritten from known values: after a maintenance release both previous
-    # tool releases support the same ZCode version, which a token shift cannot tell apart.
-    text, count = UPGRADE_SOURCE.subn(
-        "The verified stable upgrade source for `%s` is tool `%s` with ZCode\n%s." % (tool, old_tool, old_zcode), text)
-    if count != 1:
-        raise ValueError("The upgrade source sentence was not found exactly once in the upgrade policy")
-    write_text(root / "docs/UPGRADE_POLICY.md", text)
-    write_text(root / "docs/RELEASE_NOTES.md",
-               release_notes(tool, zcode, {"tool": old_tool, "zcode": old_zcode}, VERIFICATION_PENDING))
-
-    record = root / ("docs/ZCODE_%s_COMPATIBILITY.md" % underscore(zcode))
-    if release:
-        write_text(record, record_markdown(report, date, tool, meta["runtime"]["id"]))
+        write_text(record, record_markdown(report, date, meta["runtime"]["id"]))
     else:
-        text = read_text(record) if record.exists() else "# ZCode %s compatibility\n" % zcode
-        write_text(record, text.rstrip("\n") + "\n" + maintenance_markdown(report, date, tool))
-    return {"tool_version": tool, "zcode_version": zcode, "mode": report["mode"],
+        text = read_text(record) if record.exists() else "# ZCode %s validation record\n" % zcode
+        write_text(record, text.rstrip("\n") + "\n" + revalidation_markdown(report, date))
+    return {"tool_version": meta["tool_version"], "zcode_version": zcode, "mode": report["mode"],
             "previous": report["previous"], "probe_changed": report["probe"]["changed"]}
 
 
@@ -844,10 +826,10 @@ def upgrade_sentence(results):
     """Describe the upgrade path that was exercised, as one sentence."""
     upgrade = results.get("upgrade", {})
     if upgrade.get("kind") == "repair":
-        return "A same-version repair from tool %s refreshed the versioned state and support files in place." % \
-            upgrade.get("from_tool", "the previous release")
-    return "A real upgrade from tool %s with ZCode %s, including rollback after an injected post-activation fault." % \
-        (upgrade.get("from_tool", "the previous release"), upgrade.get("from_zcode", "the previous version"))
+        return "A same-version repair from release %s refreshed the versioned state and support files in place." % \
+            upgrade.get("from_release", "the previous release")
+    return "A real upgrade from release %s with ZCode %s, including rollback after an injected post-activation fault." % \
+        (upgrade.get("from_release", "the previous release"), upgrade.get("from_zcode", "the previous version"))
 
 
 def validation_markdown(report, results, date):
@@ -866,17 +848,21 @@ def validation_markdown(report, results, date):
         "profile-preserving uninstall." % version,
         "- %s" % upgrade_sentence(results),
         "",
-        "The release bundle is built from the merged commit by the release workflow. Windows desktop acceptance "
-        "was not performed for this release; it is not part of the release gate. Host reboot recovery is not "
-        "tested.", ""])
+        "The release bundle is built from the merged commit by the release workflow." if report["mode"] == "release"
+        else "The published release bundle is unchanged.", "Windows desktop acceptance was not performed; it is "
+        "not part of the release gate. Host reboot recovery is not tested.", ""])
 
 
 def finalize_release(root, report, results, date):
     """Record the validation results of a prepared candidate as passed evidence."""
     root = Path(root)
     meta = load_json(root / "compatibility.json")
-    if meta["status"] != "candidate" or meta["tool_version"] != next_tool_version(report["previous"]["tool_version"]):
+    if meta["status"] != "candidate" or meta["tool_version"] != report["zcode_version"] \
+            or not meta["validation"]["pending"]:
         raise ValueError("The tree is not the candidate prepared from this report")
+    # prepare has moved previous_release on for a new version, so the pinned archive is what ties the tree to the report.
+    if meta["source_server"]["sha256"] != report["server"]["sha256"]:
+        raise ValueError("The tree does not pin the official archive of this report")
     version = meta["source_server"]["version"]
     passed = lambda note: {"status": "passed", "date": date, "note": note}
     meta["status"] = "stable"
@@ -887,16 +873,17 @@ def finalize_release(root, report, results, date):
         "corruption fallback, daemon handshake, rollback, recovery and uninstall." % (
             results.get("kernel", "unknown"), results.get("runner", "runner")))
     meta["validation"]["isolated_version_upgrade"] = passed(upgrade_sentence(results) + " Exercised in the CentOS 7 "
-                                                           "container with the previous published tool bundle.")
+                                                           "container with the previous published release bundle.")
     meta["validation"]["pending"] = []
+    # Once published, this release is what a later run upgrades or repairs from.
+    meta["previous_release"] = release_identity(version)
     save_json(root / "compatibility.json", meta)
-    record = root / ("docs/ZCODE_%s_COMPATIBILITY.md" % underscore(version))
-    heading = "### Validation" if report["mode"] == "maintenance" else "## Validation"
+    record = root / RECORD
+    heading = "### Validation" if report["mode"] == "revalidation" else "## Validation"
     text = read_text(record)
     write_text(record, text[:text.rindex(heading)] + validation_markdown(report, results, date))
-    previous = {"tool": report["previous"]["tool_version"], "zcode": report["previous"]["zcode_version"]}
     write_text(root / "docs/RELEASE_NOTES.md",
-               release_notes(meta["tool_version"], version, previous, verification_line(report, results, date)))
+               release_notes(meta["tool_version"], report["previous"], verification_line(report, results, date)))
     return {"tool_version": meta["tool_version"], "zcode_version": version}
 
 
@@ -904,14 +891,14 @@ def command_prepare(args):
     summary = prepare_release(ROOT, load_json(args.report), args.date or time.strftime("%Y-%m-%d", time.gmtime()))
     if args.output:
         save_json(args.output, summary)
-    print("Prepared tool %s for ZCode %s (%s release)" % (summary["tool_version"], summary["zcode_version"], summary["mode"]))
+    print("Prepared release v%s for ZCode %s (%s)" % (summary["tool_version"], summary["zcode_version"], summary["mode"]))
     return 0
 
 
 def command_finalize(args):
     summary = finalize_release(ROOT, load_json(args.report), load_json(args.results),
                                args.date or time.strftime("%Y-%m-%d", time.gmtime()))
-    print("Finalized tool %s for ZCode %s" % (summary["tool_version"], summary["zcode_version"]))
+    print("Finalized release v%s for ZCode %s" % (summary["tool_version"], summary["zcode_version"]))
     return 0
 
 
@@ -934,6 +921,10 @@ def main():
     classify.add_argument("--linux-package", help="use this Linux rpm instead of downloading")
     classify.add_argument("--linux-only", action="store_true",
                           help="skip the Windows installer and record it as not inspected")
+    classify.add_argument("--publish", action="store_true",
+                          help="the run will merge and release; the pinned version is then refused once its tag exists")
+    classify.add_argument("--published", action="store_true",
+                          help="the tag v<version> already exists on origin (the workflow checks with git ls-remote)")
     classify.set_defaults(run=command_classify)
     prepare = commands.add_parser("prepare", help="rewrite the tree for a routine release")
     prepare.add_argument("--report", required=True)

@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--cli", default=str(ROOT / "bin/zcode-centos7"))
     parser.add_argument("--previous-cli", help="Optional older helper for a real cross-version upgrade")
     parser.add_argument("--previous-archive")
-    parser.add_argument("--repair-cli", help="Optional earlier helper for a same-version maintenance repair")
+    parser.add_argument("--repair-cli", help="Optional earlier helper for a same-version repair")
     args = parser.parse_args()
     if bool(args.previous_cli) != bool(args.previous_archive):
         parser.error("--previous-cli and --previous-archive must be provided together")
@@ -80,7 +80,7 @@ def main():
             previous_profile = (home / ".bashrc").read_bytes()
             previous_version = json.loads(previous_current.decode())["version"]
         if args.repair_cli:
-            # A maintenance release keeps the server version; repair only
+            # A revalidation keeps the server version; repair only
             # refreshes the versioned state and support files.
             call("install", "--archive", archive, executable=args.repair_cli)
             call("verify", "--handshake", executable=args.repair_cli)
@@ -133,7 +133,7 @@ def main():
             assert (work / "ssh-probe-hook.bash").read_bytes() == (ROOT / "src/ssh_probe_hook.bash").read_bytes()
             call("verify", "--handshake")
             assert assert_active(zroot)["version"] == installed["zcode_version"]
-            print("Same-version repair with tool {} refreshed the state and support files".format(tool_version), flush=True)
+            print("Same-version repair with release {} refreshed the state and support files".format(tool_version), flush=True)
         if args.previous_cli:
             call("verify", "--handshake")
             assert assert_active(zroot)["version"] == installed["zcode_version"]

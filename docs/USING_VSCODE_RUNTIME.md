@@ -71,22 +71,15 @@ mkdir -p build/runtime
 tar -xzf dist/zcode-centos7-runtime-*.tar.gz -C build/runtime --strip-components=1
 ```
 
-For the current Source Server workflow:
+For the Source Server workflow:
 
 ```bash
 bin/zcode-centos7 --runtime-dir build/runtime source-server install --archive "$PWD/zcode-server-linux-x64.tar.gz"
 ```
 
-For the [legacy workflow](LEGACY.md):
-
-```bash
-bin/zcode-centos7 --runtime-dir build/runtime install
-```
-
-Always run the relevant integration test against a temporary Zcode root
-before modifying a real installation. See the
-[Source Server validation instructions](archive/ZCODE_3_16_2_COMPATIBILITY_PLAN.md#3-validation-and-acceptance)
-or the [historical development design](archive/LEGACY_DESIGN.md).
+Always run the integration test against a temporary Zcode root
+before modifying a real installation; the commands are in the
+[upgrade policy, Section 5](UPGRADE_POLICY.md#5-validation-evidence).
 
 The importer does not install anything below `~/.zcode`. Importing, unpacking,
 and integration testing are separate from modifying a real Zcode installation.

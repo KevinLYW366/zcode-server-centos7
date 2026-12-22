@@ -1,9 +1,10 @@
 # zcode-server-centos7
 
-Run ZCode remote components on CentOS 7 with private runtime libraries.
-Release **0.2.10** supports **Windows x64 ZCode 4.2.1** connecting over SSH to
+Run ZCode remote components on CentOS 7 with private runtime libraries. Each
+release supports exactly one ZCode version, the one in its tag: release
+`vX.Y.Z` supports **Windows x64 ZCode X.Y.Z** connecting over SSH to
 **CentOS 7 x86-64**. No root access is required; the Windows client remains
-unchanged. The tool bundle includes the private runtime.
+unchanged. The bundle includes the private runtime.
 
 ## Requirements
 
@@ -18,45 +19,50 @@ Continue to the next command only after the previous one succeeds.
 
 ## Quick start
 
-Complete the remote installation before connecting from Windows.
+Complete the remote installation before connecting from Windows. The steps
+below install the latest release. For another ZCode version, open
+[Releases](https://github.com/KevinLYW366/zcode-server-centos7/releases) and
+use the release tagged with that version.
 
-1. Download and verify the tool from the
-   [v0.2.10 release](https://github.com/KevinLYW366/zcode-server-centos7/releases/tag/v0.2.10):
+1. Download and verify the tool. The first command resolves the tag of the
+   latest release:
 
    ```bash
-   curl -fLO https://github.com/KevinLYW366/zcode-server-centos7/releases/download/v0.2.10/zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz
-   curl -fLO https://github.com/KevinLYW366/zcode-server-centos7/releases/download/v0.2.10/zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz.sha256
-   sha256sum -c zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz.sha256
-   tar -xzf zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz
-   cd zcode-server-centos7-0.2.10
+   tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+     https://github.com/KevinLYW366/zcode-server-centos7/releases/latest | sed 's|.*/tag/||')
+   curl -fLO "https://github.com/KevinLYW366/zcode-server-centos7/releases/download/${tag}/zcode-server-centos7-${tag#v}-x86_64.tar.gz"{,.sha256}
+   sha256sum -c "zcode-server-centos7-${tag#v}-x86_64.tar.gz.sha256"
+   tar -xzf "zcode-server-centos7-${tag#v}-x86_64.tar.gz"
+   cd "zcode-server-centos7-${tag#v}"
    ```
 
-2. Download the official Source Server archive, then install and verify:
+2. Download the official Source Server archive pinned by this release, then
+   install and verify. The URL comes from the bundled `compatibility.json`:
 
    ```bash
-   curl -fLO https://cdn-zcode.z.ai/zcode/electron/releases/4.2.1/zcode-server-linux-x64.tar.gz
+   curl -fLO "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["source_server"]["url"])')"
    bin/zcode-centos7 source-server install --archive "$PWD/zcode-server-linux-x64.tar.gz"
    bin/zcode-centos7 source-server verify
    bin/zcode-centos7 source-server status --json
    ```
 
-   Installation verifies the official size and SHA256 in
-   [compatibility.json](compatibility.json), prepares a compatible archive,
-   installs the server, and enables the SSH hook. A separate `prepare` command
-   is unnecessary. Connect only after verification succeeds and status reports
-   `"ready": true`.
+   Installation verifies the official size and SHA256 recorded in
+   `compatibility.json`, prepares a compatible archive, installs the server,
+   and enables the SSH hook. Connect only after verification succeeds and
+   status reports `"ready": true`.
 
-3. Open **ZCode 4.2.1** on Windows and connect over SSH with the same user.
+3. Open the ZCode desktop of the same version on Windows and connect over SSH
+   with the same user.
 
 ## Upgrade and maintenance
 
-Run these commands from the unpacked **0.2.10** tool directory.
+Run these commands from the unpacked tool directory of the new release.
 
 ### Upgrade or repair
 
 Finish remote tasks and disconnect the desktop. Retain the previous tool,
 official archive, and installed recovery material, then download and unpack
-the current tool and official archive as shown above. Run:
+the new tool and its official archive as shown above. Run:
 
 ```bash
 bin/zcode-centos7 source-server repair --archive "$PWD/zcode-server-linux-x64.tar.gz"
@@ -64,11 +70,11 @@ bin/zcode-centos7 source-server verify
 bin/zcode-centos7 source-server status --json
 ```
 
-Reconnect from Windows **4.2.1** only after verification succeeds and status
-reports `"ready": true`. Repair refreshes the server, versioned state, and
-installed support files; replacing the tool files alone is insufficient.
-Stop on any failure and check recovery before retrying. Supported upgrade
-sources and recovery procedures are in the
+Reconnect from Windows only after verification succeeds and status reports
+`"ready": true`. Repair refreshes the server, versioned state, and installed
+support files; replacing the tool files alone is insufficient. Stop on any
+failure and check recovery before retrying. Supported upgrade sources and
+recovery procedures are in the
 [upgrade guide](docs/UPGRADE_POLICY.md#7-user-deployment-and-recovery).
 
 ### Check status
@@ -94,8 +100,8 @@ does not stop server processes or roll back the server version.
 
 ## Limits
 
-- Keep the desktop pinned to **ZCode 4.2.1**. Other versions require separate
-  validation; the SSH probe cannot identify the client version.
+- Keep the desktop pinned to the ZCode version of the installed release, the
+  one named by its tag. The SSH probe cannot identify the client version.
 - Install and update through the remote helper. Desktop-managed updates run
   an unpatched bootstrap Node that cannot start with CentOS 7's system libraries.
 - The managed `.bashrc` hook enables the private runtime only for the exact
@@ -109,19 +115,16 @@ does not stop server processes or roll back the server version.
   another installation root.
 - Host reboot recovery has not been tested or guaranteed.
 
-## Documentation and previous versions
+## Documentation
+
+The version-specific facts of a release are in `compatibility.json`, the
+release notes, and the validation record; the other documents apply to every
+release.
 
 - [Release notes](docs/RELEASE_NOTES.md)
 - [Upgrade policy and recovery guide](docs/UPGRADE_POLICY.md)
-- [ZCode 4.2.1 validation record](docs/ZCODE_4_2_1_COMPATIBILITY.md)
+- [Validation record of this release](docs/VALIDATION.md)
 - [Runtime source and build instructions](docs/USING_VSCODE_RUNTIME.md)
-- [Legacy 0.1.x guide](docs/LEGACY.md)
-
-Older ZCode versions use an earlier tool release; the linked README is the installation guide for that version.
-
-| ZCode | 4.2.1 | 4.2.0 | 4.1.2 | 4.0.0 | 3.19.1 | 3.18.2 | 3.17.2 | 3.17.1 | 3.16.3 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Tool release | [v0.2.9](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.9/README.md) | [v0.2.8](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.8/README.md) | [v0.2.7](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.7/README.md) | [v0.2.6](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.6/README.md) | [v0.2.5](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.5/README.md) | [v0.2.4](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.4/README.md) | [v0.2.3](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.3/README.md) | [v0.2.2](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.2/README.md) | [v0.2.1](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.1/README.md) |
 
 Inspired by [vscode-server-centos7](https://github.com/MikeWang000000/vscode-server-centos7).
 Project management code uses the [MIT License](LICENSE). Runtime components

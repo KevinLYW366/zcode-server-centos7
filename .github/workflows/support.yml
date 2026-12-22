@@ -4,12 +4,15 @@ name: Support ZCode
 # classifies the official packages, prepares a release on the bot branch, opens
 # a pull request, validates it (including a CentOS 7 container), and merges and
 # releases it. A non-routine release only opens an issue.
+#
+# A release is identified by the ZCode version it supports (tag v<version>). A
+# version whose tag already exists is only revalidated, and only in a dry run.
 
 on:
   workflow_dispatch:
     inputs:
       zcode_version:
-        description: Official ZCode version to support; the pinned version selects a maintenance release
+        description: Official ZCode version to support; the pinned version is only revalidated, in a dry run
         required: true
         type: string
       dry_run:
@@ -41,6 +44,15 @@ jobs:
       routine: ${{ steps.classify.outputs.routine }}
     steps:
       - uses: actions/checkout@v5
+      - name: Check whether the release tag exists
+        id: target
+        # The checkout keeps the token for git; the pinned version may not be published a second time.
+        run: |
+          published=$(git ls-remote --tags origin "refs/tags/v${{ inputs.zcode_version }}")
+          {
+            echo "published=$([ -n "$published" ] && echo true || echo false)"
+            echo "publish=$([ "${{ inputs.dry_run }}" != true ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
       - name: Install unpack tools
         run: |
           sudo apt-get update
@@ -48,16 +60,19 @@ jobs:
       - name: Classify the ZCode version
         id: classify
         run: |
+          args=()
+          [ "${{ steps.target.outputs.publish }}" != true ] || args+=(--publish)
+          [ "${{ steps.target.outputs.published }}" != true ] || args+=(--published)
           mkdir -p work
           status=0
           python3 scripts/release_automation.py classify --zcode-version "${{ inputs.zcode_version }}" \
-            --work work --report report.json --markdown report.md || status=$?
+            --work work --report report.json --markdown report.md "${args[@]}" || status=$?
           if [ "$status" -eq 3 ]; then
             echo "The Windows installer could not be unpacked; checking the Linux package only."
             mkdir -p work-linux-only
             python3 scripts/release_automation.py classify --zcode-version "${{ inputs.zcode_version }}" \
               --work work-linux-only --linux-package work/linux-package --linux-only \
-              --report report.json --markdown report.md
+              --report report.json --markdown report.md "${args[@]}"
           elif [ "$status" -ne 0 ]; then
             exit "$status"
           fi
@@ -134,8 +149,9 @@ jobs:
         run: |
           field() { python3 scripts/json_field.py "$@"; }
           python3 scripts/release_automation.py prepare --report artifacts/report.json --output artifacts/summary.json
+          # A run changes release data only: README, the upgrade policy and the CLI are never modified.
           unexpected=$(git status --porcelain | awk '{print $2}' \
-            | grep -vE '^(bin/zcode-centos7|compatibility\.json|src/ssh_probe\.sh|README\.md|docs/)' || true)
+            | grep -vE '^(compatibility\.json|src/ssh_probe\.sh|docs/)' || true)
           if [ -n "$unexpected" ]; then
             echo "::error::Unexpected changes from prepare: $unexpected"
             exit 1
@@ -145,11 +161,11 @@ jobs:
             echo "::error::$tag already exists"
             exit 1
           fi
-          if [ "$(field artifacts/summary.json mode)" = "maintenance" ]; then
-            title="[BOT] Maintenance release ${tag#v} for ZCode ${{ inputs.zcode_version }}"
-            subject="fix: refresh the ZCode ${{ inputs.zcode_version }} release as tool ${tag#v}"
+          if [ "$(field artifacts/summary.json mode)" = "revalidation" ]; then
+            title="[BOT] Release ZCode ${{ inputs.zcode_version }} (${tag})"
+            subject="fix: release ZCode ${{ inputs.zcode_version }} as ${tag}"
           else
-            title="[BOT] Support ZCode ${{ inputs.zcode_version }} (tool ${tag#v})"
+            title="[BOT] Support ZCode ${{ inputs.zcode_version }} (${tag})"
             subject="feat: support ZCode ${{ inputs.zcode_version }} Source Server on CentOS 7"
           fi
           git config user.name 'GitHub Actions'
@@ -193,7 +209,7 @@ jobs:
         with:
           name: report
           path: artifacts
-      - name: Collect the official archive and the previous tool
+      - name: Collect the official archive and the previous release
         run: |
           field() { python3 scripts/json_field.py "$@"; }
           mkdir -p ci-inputs
@@ -204,16 +220,17 @@ jobs:
             echo "::error::The official archive has an unexpected size"
             exit 1
           fi
-          previous_tool=$(field artifacts/report.json previous.tool_version)
-          bundle="zcode-server-centos7-${previous_tool}-zcode-$(field artifacts/report.json previous.zcode_version)-x86_64.tar.gz"
-          gh release download "v${previous_tool}" --pattern "$bundle*" --dir ci-inputs
+          # The metadata names the previous published release; its bundle name need not follow the current scheme.
+          previous_tag=$(field artifacts/report.json previous.tag)
+          bundle=$(field artifacts/report.json previous.bundle)
+          gh release download "${previous_tag}" --pattern "${bundle}*" --dir ci-inputs
           (
             cd ci-inputs
-            sha256sum -c "$bundle.sha256" --strict
+            sha256sum -c "${bundle}.sha256" --strict
             mkdir -p previous
-            tar -xzf "$bundle" -C previous
+            tar -xzf "${bundle}" -C previous
           )
-          if [ "$(field artifacts/report.json mode)" != "maintenance" ]; then
+          if [ "$(field artifacts/report.json mode)" != "revalidation" ]; then
             git show origin/main:compatibility.json > artifacts/previous-compatibility.json
             curl -fsSL "$(field artifacts/previous-compatibility.json source_server.url)" -o ci-inputs/previous-server.tar.gz
             echo "$(field artifacts/previous-compatibility.json source_server.sha256)  ci-inputs/previous-server.tar.gz" | sha256sum -c -
@@ -221,14 +238,14 @@ jobs:
       - name: Run the suite in a CentOS 7 container
         run: |
           field() { python3 scripts/json_field.py "$@"; }
-          # The bundle's top-level directory is zcode-server-centos7-<tool version>.
-          name="zcode-server-centos7-$(field artifacts/report.json previous.tool_version)"
+          # The bundle's top-level directory is named in the metadata as well.
+          name=$(field artifacts/report.json previous.directory)
           args=(
             -v "$PWD/ci-inputs:/ci-inputs:ro"
             -e SOURCE_SERVER_ARCHIVE=/ci-inputs/zcode-server-linux-x64.tar.gz
             -e "RUNTIME_DIR=/ci-inputs/previous/$name/runtime"
           )
-          if [ "$(field artifacts/report.json mode)" = "maintenance" ]; then
+          if [ "$(field artifacts/report.json mode)" = "revalidation" ]; then
             args+=(-e "REPAIR_CLI=/ci-inputs/previous/$name/bin/zcode-centos7")
           else
             args+=(-e "PREVIOUS_CLI=/ci-inputs/previous/$name/bin/zcode-centos7")
@@ -241,9 +258,9 @@ jobs:
           report = json.load(open(sys.argv[1]))
           print(json.dumps({
               "image": "centos:7", "kernel": sys.argv[2], "runner": sys.argv[3],
-              "upgrade": {"kind": "repair" if report["mode"] == "maintenance" else "cross-version",
-                          "from_tool": report["previous"]["tool_version"],
-                          "from_zcode": report["previous"]["zcode_version"], "status": "passed"}}, indent=2))
+              "upgrade": {"kind": "repair" if report["mode"] == "revalidation" else "cross-version",
+                          "from_release": report["previous"]["tag"],
+                          "from_zcode": report["previous"]["zcode"], "status": "passed"}}, indent=2))
           PY
       - uses: actions/upload-artifact@v7
         with:
@@ -295,9 +312,9 @@ jobs:
           results = json.load(open("artifacts/results.json"))
           upgrade = results["upgrade"]
           if upgrade["kind"] == "repair":
-              path = "a same-version repair from tool " + upgrade["from_tool"]
+              path = "a same-version repair from release " + upgrade["from_release"]
           else:
-              path = "an upgrade from tool %s with ZCode %s" % (upgrade["from_tool"], upgrade["from_zcode"])
+              path = "an upgrade from release %s with ZCode %s" % (upgrade["from_release"], upgrade["from_zcode"])
           print("Passed on %s: lint, unit tests and ShellCheck, then the fresh-install integration suite and "
                 "%s with rollback in a %s container on kernel `%s`." % (
                     results["runner"], path, results["image"], results["kernel"]))

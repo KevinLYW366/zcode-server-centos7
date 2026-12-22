@@ -43,12 +43,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prerelease_args=()
-          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then prerelease_args+=(--prerelease); fi
-          zcode_version=$(python3 -c 'import json; print(json.load(open("compatibility.json"))["source_server"]["version"])')
+          # The tag is the release identity: v<ZCode version>. Only a release candidate (v<version>-rc.N)
+          # is marked as a prerelease; every other release is the latest one.
+          release_args=(--latest)
+          if [[ "${GITHUB_REF_NAME}" == *-rc* ]]; then release_args=(--prerelease); fi
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
-            gh release create "${GITHUB_REF_NAME}" --verify-tag "${prerelease_args[@]}" \
-              --title "${GITHUB_REF_NAME} - ZCode ${zcode_version}" \
+            gh release create "${GITHUB_REF_NAME}" --verify-tag "${release_args[@]}" \
+              --title "${GITHUB_REF_NAME}" \
               --notes-file docs/RELEASE_NOTES.md
           gh release upload "${GITHUB_REF_NAME}" \
             dist/zcode-server-centos7-*-x86_64.tar.gz \
@@ -56,4 +57,4 @@ jobs:
             dist/zcode-server-centos7-*-compatibility.json \
             dist/zcode-server-centos7-*-compatibility.json.sha256 \
             --clobber
-          gh release edit "${GITHUB_REF_NAME}" --draft=false "${prerelease_args[@]}"
+          gh release edit "${GITHUB_REF_NAME}" --draft=false "${release_args[@]}"
