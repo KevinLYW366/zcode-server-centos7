@@ -1,33 +1,35 @@
 {
   "schema_version": 3,
   "tool_version": "4.2.1",
-  "status": "candidate",
+  "status": "stable",
   "model": "source-server-ssh-probe",
   "candidate_zcode_versions": [
     "4.2.1"
   ],
-  "verified_zcode_versions": [],
+  "verified_zcode_versions": [
+    "4.2.1"
+  ],
   "previous_release": {
-    "tag": "v0.2.10",
+    "tag": "v4.2.1",
     "zcode": "4.2.1",
-    "bundle": "zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz",
-    "directory": "zcode-server-centos7-0.2.10"
+    "bundle": "zcode-server-centos7-4.2.1-x86_64.tar.gz",
+    "directory": "zcode-server-centos7-4.2.1"
   },
   "validation": {
     "client_probe_static_verification": {
-      "status": "pending",
+      "status": "passed",
       "date": "2026-12-22",
-      "note": "Filled by the release pipeline after validation."
+      "note": "The probe fixture is the exact command built by buildSourceServerProbeCommand in the desktop Host bundle, extracted statically from the official ZCode 4.2.1 Windows x64 installer (package SHA-256 8278b01ca8a12abf2592d2680ff19870dfa0c0e2c39a8e3d94e1ba8c9882b0d8, app.asar SHA-256 38617e26ec69dc92c448d32209fc02cd29e09718b173f9aabf09885059335aa4) and the Linux x64 rpm (package SHA-256 339bbc605ab1df57e24a5b587f6641b30437f3391e522a6653f6a6dd0578bb2a), which build the same command. It is identical to the previous fixture (1682 characters). The client warns about a glibc older than 2.28."
     },
     "isolated_source_server_integration": {
-      "status": "pending",
+      "status": "passed",
       "date": "2026-12-22",
-      "note": "Filled by the release pipeline after validation."
+      "note": "CentOS 7 container on kernel 7.0.0-1024-azure (GitHub-hosted Linux 20261214.36.1): fresh install, repeated install, the exact SSH probe and wrapper, corruption fallback, daemon handshake, rollback, recovery and uninstall."
     },
     "isolated_version_upgrade": {
-      "status": "pending",
+      "status": "passed",
       "date": "2026-12-22",
-      "note": "Filled by the release pipeline after validation."
+      "note": "A same-version repair from release v0.2.10 refreshed the versioned state and support files in place. Exercised in the CentOS 7 container with the previous published release bundle."
     },
     "desktop_acceptance": {
       "status": "not-performed",
@@ -39,11 +41,7 @@
       "date": "2026-10-20",
       "note": "The existing exclusion remains in effect; no host reboot is performed."
     },
-    "pending": [
-      "client_probe_static_verification",
-      "isolated_source_server_integration",
-      "isolated_version_upgrade"
-    ]
+    "pending": []
   },
   "client": {
     "os": "windows",
