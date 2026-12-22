@@ -203,4 +203,26 @@ Automated checks passed on 2026-12-21. They ran on the runner and, except for Sh
 - Fresh-install integration with the official 4.2.1 archive: preparation without activation, repeated installation, native modules and PTY, search tools, immutable release integrity, the exact SSH probe and wrapper, corruption fallback, daemon handshake with prepared credential storage, activation-fault rollback, incomplete recovery followed by explicit repair, crash and stale-state recovery, and profile-preserving uninstall.
 - A same-version repair from tool 0.2.9 refreshed the versioned state and support files in place.
 
-The release bundle is built from the merged commit by the release workflow. Windows desktop acceptance was not performed for this release; it is not part of the release gate. Host reboot recovery is not tested.
+The release bundle is built from the merged commit by the release workflow. Windows desktop acceptance was not part of the release gate; the user confirmed it afterwards (next section). Host reboot recovery is not tested.
+
+## Desktop acceptance of tool 0.2.10 (2026-12-22)
+
+The user repaired the real default `~/.zcode` installation from tool 0.2.9
+with the published 0.2.10 bundle and the official 4.2.1 archive on 2026-12-22.
+The compatibility state records tool 0.2.10 / ZCode 4.2.1, `status --json`
+reports `"ready": true`, and the managed hook and support files now deploy the
+4.2.1 probe fixture (SHA-256
+`55e3c6965316d7ad564f984ad44c0b2fa89bc1026d2c1182d4bd6d6d38d6ead1`). The user
+then ran the desktop acceptance procedure from the Windows ZCode 4.2.1 desktop
+and reported it as passed. The procedure covered the connection log, SSH
+connection and reconnection, remote project access, file creation, reading,
+and editing, terminal commands, filename and content searches, Git status,
+and a short observable task with disconnect/reconnect persistence. Its key
+check was that the client's warning about a glibc older than 2.28 no longer
+appears when it connects.
+
+This is a user confirmation recorded after the release:
+`compatibility.json` holds it as `desktop_acceptance` with status
+`user-confirmed`. Desktop acceptance remains outside the automated release
+gate, and a new tool version starts from `not-performed`. Host reboot was not
+performed or claimed.

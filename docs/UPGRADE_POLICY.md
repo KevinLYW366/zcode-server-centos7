@@ -180,12 +180,15 @@ the probe, runtime, or state format changes, additionally verify its failure
 recovery paths.
 
 These checks do not cover Windows desktop operation or host reboot recovery,
-and no release claims them. `compatibility.json` records the scope:
-`validation` holds one entry per check with its status and date,
+and automated evidence establishes neither. `compatibility.json` records the
+scope: `validation` holds one entry per check with its status and date,
 `verified_zcode_versions` lists the versions with passed evidence, and
-`desktop_acceptance` is `not-performed`. Distinguish automated output from
-manual confirmation. An exclusion does not establish verification of the
-corresponding feature.
+`desktop_acceptance` is `not-performed`, because the workflow never performs
+it. When the user confirms desktop acceptance after a release, change that
+entry to `user-confirmed` with the date and record the result in the version's
+validation record; the next release starts from `not-performed` again.
+Distinguish automated output from manual confirmation. An exclusion does not
+establish verification of the corresponding feature.
 
 ## 6. Versioning and Release
 

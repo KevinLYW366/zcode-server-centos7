@@ -8,7 +8,7 @@ Download `zcode-server-centos7-0.2.10-zcode-4.2.1-x86_64.tar.gz` (+ `.sha256`) a
 
 Upgrading from 0.2.9 / ZCode 4.2.1: finish remote tasks, disconnect the desktop, then run `source-server repair --archive <official 4.2.1 archive>`, `verify`, and `status --json` with this tool. Reconnect from Windows 4.2.1 only after status reports `"ready": true`.
 
-Automated verification passed on 2026-12-21: the SSH probe extracted statically from the official ZCode 4.2.1 Windows installer and Linux rpm, the integration suite in a CentOS 7 container, and a same-version repair. Windows desktop acceptance was not performed.
+Automated verification passed on 2026-12-21: the SSH probe extracted statically from the official ZCode 4.2.1 Windows installer and Linux rpm, the integration suite in a CentOS 7 container, and a same-version repair. Windows desktop acceptance was not part of the release gate; the user confirmed it on 2026-12-22.
 
 Details: [validation record](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.10/docs/ZCODE_4_2_1_COMPATIBILITY.md) · [upgrade policy](https://github.com/KevinLYW366/zcode-server-centos7/blob/v0.2.10/docs/UPGRADE_POLICY.md).
 

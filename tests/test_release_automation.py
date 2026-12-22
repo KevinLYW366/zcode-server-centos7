@@ -351,10 +351,23 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(all(entry["status"] != "pending" for entry in entries))
         else:
             self.assertNotIn(version, meta["verified_zcode_versions"])
+        # A release prepared by the pipeline never carries a confirmation over to the new tool version.
         self.assertEqual(meta["validation"]["desktop_acceptance"]["status"], "not-performed")
         self.assertEqual(meta["validation"]["host_reboot"]["status"], "excluded-by-user")
         self.assertEqual(ra.digest_file(self.root / "src/ssh_probe.sh"), meta["probe_sha256"])
         self.assertIn('readonly PROGRAM_VERSION="%s"' % meta["tool_version"], self.text("bin/zcode-centos7"))
+
+    def test_a_new_release_does_not_inherit_the_desktop_acceptance(self):
+        meta = tree_meta()
+        meta["validation"]["desktop_acceptance"] = {"status": "user-confirmed", "date": "2026-12-22",
+                                                    "note": "Confirmed for the released tool version."}
+        write(self.root / "compatibility.json", json.dumps(meta, indent=2).encode())
+        report = synthetic_report("maintenance", self.zcode)
+        ra.prepare_release(self.root, report, "2026-12-23")
+        entry = ra.load_json(self.root / "compatibility.json")["validation"]["desktop_acceptance"]
+        self.assertEqual((entry["status"], entry["date"]), ("not-performed", "2026-12-23"))
+        ra.finalize_release(self.root, report, results("repair"), "2026-12-23")
+        self.assertEqual(ra.load_json(self.root / "compatibility.json")["validation"]["desktop_acceptance"], entry)
 
     def test_maintenance_release_bumps_the_tool_and_keeps_the_server(self):
         report = synthetic_report("maintenance", self.zcode)

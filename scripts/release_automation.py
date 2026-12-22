@@ -671,9 +671,9 @@ def pending_validation(meta, date):
         "client_probe_static_verification": pending(),
         "isolated_source_server_integration": pending(),
         "isolated_version_upgrade": pending(),
-        "desktop_acceptance": meta["validation"].get("desktop_acceptance", {
-            "status": "not-performed", "date": date,
-            "note": "Windows desktop acceptance is not part of the automated release gate."}),
+        # Every tool version needs its own confirmation; an earlier one stays in the version's record.
+        "desktop_acceptance": {"status": "not-performed", "date": date,
+                               "note": "Windows desktop acceptance is not part of the automated release gate."},
         "host_reboot": meta["validation"].get("host_reboot", {
             "status": "excluded-by-user", "date": date,
             "note": "The existing exclusion remains in effect; no host reboot is performed."}),
