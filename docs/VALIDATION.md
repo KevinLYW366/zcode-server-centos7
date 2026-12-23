@@ -60,6 +60,4 @@ The same suite passed with the published bundle on a real CentOS 7 host
 (kernel `3.10.0-1160.el7.x86_64`): a fresh installation and a
 same-version repair.
 
-Desktop acceptance was confirmed by the user on 2026-12-22, after
-repairing the real installation with this release. Host reboot recovery
-was not tested.
+Host reboot recovery was not tested.

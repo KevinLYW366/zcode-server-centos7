@@ -216,8 +216,8 @@ class SourceServerTests(unittest.TestCase):
             self.assertTrue(all(entry["status"] != "pending" for entry in entries))
         else:
             self.assertNotIn(self.helper.release["version"], meta["verified_zcode_versions"])
-        # The workflow never performs it; a released tree may hold a later confirmation by the user.
-        self.assertIn(meta["validation"]["desktop_acceptance"]["status"], ("not-performed", "user-confirmed"))
+        # Desktop operation is not verified; the metadata records automated checks only.
+        self.assertNotIn("desktop_acceptance", meta["validation"])
         self.assertEqual(meta["validation"]["host_reboot"]["status"], "excluded-by-user")
         self.assertEqual(ss.digest(ROOT / "src/ssh_probe.sh"), meta["probe_sha256"])
 

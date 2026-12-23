@@ -1,9 +1,10 @@
 name: Support ZCode
+run-name: Support ZCode ${{ inputs.zcode_version }}${{ inputs.dry_run == true && ' (dry run)' || '' }}
 
-# Manually triggered when the desktop announces a new ZCode version. The run
-# classifies the official packages, prepares a release on the bot branch, opens
-# a pull request, validates it (including a CentOS 7 container), and merges and
-# releases it. A non-routine release only opens an issue.
+# Started by Track ZCode for each ZCode version that is released and not supported, or by
+# hand. The run classifies the official packages, prepares a release on the bot branch, opens
+# a pull request, validates it (including a CentOS 7 container), and merges and releases it.
+# A non-routine release only opens an issue.
 #
 # A release is identified by the ZCode version it supports (tag v<version>). A
 # version whose tag already exists is only revalidated, and only in a dry run.
@@ -395,18 +396,40 @@ jobs:
           fi
           gh run watch "$run_id" --exit-status
 
+  resolved:
+    name: Close the failure issue of an earlier run
+    needs: [finalize, release]
+    # A dry run stops after the validation; otherwise the release must have been published.
+    if: ${{ needs.finalize.result == 'success' && (inputs.dry_run == true || needs.release.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      # The step below parses gh output with scripts/json_first.py.
+      - uses: actions/checkout@v5
+      - name: Close the issue
+        run: |
+          issue=$(gh issue list --search "is:open Supporting ZCode ${{ inputs.zcode_version }} failed in:title" --json number | python3 scripts/json_first.py number)
+          if [ -n "$issue" ]; then
+            gh issue close "$issue"
+          fi
+
   failure:
     name: Report a failed run
-    needs: [prepare, checks, integration, finalize, merge, release]
-    if: ${{ failure() && needs.prepare.result == 'success' }}
+    needs: [classify, report, prepare, checks, integration, finalize, merge, release]
+    # A classification failure changes nothing; a later one keeps the bot branch and the pull request.
+    if: ${{ failure() && (needs.classify.result == 'failed' || needs.prepare.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       # The step below parses gh output with scripts/json_first.py.
       - uses: actions/checkout@v5
       - name: Open or update the issue
         run: |
+          if [ "${{ needs.prepare.result }}" = success ]; then
+            state="The run stopped after the pull request was prepared. The bot branch and the pull request were kept for inspection."
+          else
+            state="The run stopped while classifying the official packages; nothing was changed."
+          fi
           title="[BOT] Supporting ZCode ${{ inputs.zcode_version }} failed"
-          body="The run stopped after the pull request was prepared. The bot branch and the pull request were kept for inspection.
+          body="$state
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           issue=$(gh issue list --search "is:open ${title#"[BOT] "} in:title" --json number | python3 scripts/json_first.py number)

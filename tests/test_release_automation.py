@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/release_automation.py; loopback HTTP only, no vendor downloads."""
 
+import argparse
 import contextlib
 import hashlib
 import http.server
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -321,6 +323,87 @@ class DownloadTests(unittest.TestCase):
                 ra.download(url, self.target, size=500)
 
 
+class TrackTests(unittest.TestCase):
+    """Track ZCode lists the versions that are released and not supported, oldest first."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="zcode-track.")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        write(self.root / "compatibility.json", json.dumps({"tool_version": "4.2.1"}))
+
+    @staticmethod
+    def page(*versions):
+        """The changelog markup that pairs a version with its release date."""
+        return "".join('<span class="font-mono text-sm">%s</span><span class="text-base">Released Dec 8, 2026</span>'
+                       % version for version in versions).encode()
+
+    @contextlib.contextmanager
+    def serving(self, manifest, changelog, status=200):
+        """Serve an update manifest and a changelog on an ephemeral loopback port."""
+        pages = {"/manifest": (manifest, 200), "/changelog": (changelog, status)}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body, code = pages[self.path]
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        with serve(Handler) as url:
+            yield url[:-len("/file")] + "/manifest", url[:-len("/file")] + "/changelog"
+
+    def track(self, manifest, changelog, handled=(), status=200):
+        with self.serving(manifest, changelog, status) as (manifest_url, changelog_url):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return ra.unreleased_versions(self.root, list(handled), manifest_url, changelog_url)
+
+    def test_official_sources_are_what_the_desktop_reads(self):
+        self.assertEqual(ra.MANIFEST,
+                         "https://zcode.z.ai/api/v1/releases/electron/manifest?platform=windows-x86_64&channel=1")
+        self.assertEqual(ra.CHANGELOG, "https://zcode.z.ai/en/changelog")
+
+    def test_released_versions_are_listed_oldest_first(self):
+        # The manifest serves the newest release; the changelog adds the one it superseded.
+        self.assertEqual(self.track(b"version: 4.2.3\n", self.page("4.2.1", "4.2.2", "4.2.3")),
+                         (["4.2.2", "4.2.3"], True))
+
+    def test_handled_and_pinned_versions_are_left_out(self):
+        self.assertEqual(self.track(b"version: 4.2.3\n", self.page("4.2.2", "4.2.3"), handled=["4.2.2"]),
+                         (["4.2.3"], True))
+        self.assertEqual(self.track(b"version: 4.2.1\n", self.page("4.2.1")), ([], True))
+
+    def test_a_release_listed_before_the_manifest_serves_it_is_tracked(self):
+        self.assertEqual(self.track(b"version: 4.2.3\n", self.page("4.2.3", "4.3.0")), (["4.2.3", "4.3.0"], True))
+
+    def test_without_the_changelog_only_the_manifest_is_tracked(self):
+        for changelog, status in ((self.page("4.2.2", "4.2.3"), 500), (b"<html>Rendered in the browser.</html>", 200)):
+            with self.subTest(status):
+                self.assertEqual(self.track(b"version: 4.2.3\n", changelog, status=status), (["4.2.3"], False))
+
+    def test_the_manifest_must_name_a_version(self):
+        self.assertEqual(self.track(b"version: '4.2.3'\r\nfiles: []\r\n", b""), (["4.2.3"], False))
+        for manifest in (b"files: []\n", b"version: 4.3.0-beta.1\n"):
+            with self.subTest(manifest), self.assertRaisesRegex(ValueError, "names no version"):
+                self.track(manifest, b"")
+
+    def test_command_prints_the_versions_and_exits_4_without_the_changelog(self):
+        with self.serving(b"version: 4.2.3\n", self.page("4.2.2", "4.2.3")) as sources:
+            args = argparse.Namespace(handled=["4.2.2"], manifest_url=sources[0], changelog_url=sources[1])
+            with mock.patch.object(ra, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()) as out:
+                code = ra.command_track(args)
+            self.assertEqual((code, out.getvalue().split()), (0, ["4.2.3"]))
+        with self.serving(b"version: 4.2.3\n", self.page("4.2.2", "4.2.3"), status=500) as sources:
+            args = argparse.Namespace(handled=[], manifest_url=sources[0], changelog_url=sources[1])
+            with mock.patch.object(ra, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ra.command_track(args), 4)
+            self.assertEqual(out.getvalue(), "4.2.3\n")
+
+
 class TargetTests(unittest.TestCase):
     """A release is identified by the ZCode version it supports, and is published once."""
 
@@ -401,24 +484,23 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(all(entry["status"] != "pending" for entry in entries))
         else:
             self.assertNotIn(version, meta["verified_zcode_versions"])
-        # A release prepared by the pipeline never carries a confirmation over to the next release.
-        self.assertEqual(meta["validation"]["desktop_acceptance"]["status"], "not-performed")
+        # Desktop operation is not verified: the pipeline records automated checks only.
+        self.assertNotIn("desktop_acceptance", meta["validation"])
         self.assertEqual(meta["validation"]["host_reboot"]["status"], "excluded-by-user")
         self.assertEqual(ra.digest_file(self.root / "src/ssh_probe.sh"), meta["probe_sha256"])
         reported = subprocess.check_output([str(self.root / "bin/zcode-centos7"), "--version"]).decode().split()
         self.assertEqual(reported, ["zcode-centos7", meta["tool_version"]])
 
-    def test_a_new_release_does_not_inherit_the_desktop_acceptance(self):
+    def test_a_new_release_drops_the_desktop_acceptance_of_an_older_tree(self):
         meta = tree_meta()
         meta["validation"]["desktop_acceptance"] = {"status": "user-confirmed", "date": "2026-12-22",
                                                     "note": "Confirmed for the released tool version."}
         write(self.root / "compatibility.json", json.dumps(meta, indent=2).encode())
         report = synthetic_report("revalidation", self.zcode)
         ra.prepare_release(self.root, report, "2026-12-23")
-        entry = ra.load_json(self.root / "compatibility.json")["validation"]["desktop_acceptance"]
-        self.assertEqual((entry["status"], entry["date"]), ("not-performed", "2026-12-23"))
+        self.assertNotIn("desktop_acceptance", ra.load_json(self.root / "compatibility.json")["validation"])
         ra.finalize_release(self.root, report, results("repair"), "2026-12-23")
-        self.assertEqual(ra.load_json(self.root / "compatibility.json")["validation"]["desktop_acceptance"], entry)
+        self.assertNotIn("desktop_acceptance", ra.load_json(self.root / "compatibility.json")["validation"])
 
     def test_revalidation_keeps_the_release_and_the_server(self):
         report = synthetic_report("revalidation", self.zcode)
@@ -550,7 +632,7 @@ class ReleaseTests(unittest.TestCase):
 
 
 class GhOutputTests(unittest.TestCase):
-    """The Support ZCode workflow parses gh output with these scripts, never with jq filters."""
+    """The Track ZCode and Support ZCode workflows parse gh output with these scripts, never with jq filters."""
 
     def helper(self, script, *args, **kwargs):
         return subprocess.run([sys.executable, str(ROOT / "scripts" / script)] + list(args),
@@ -564,28 +646,40 @@ class GhOutputTests(unittest.TestCase):
         self.assertEqual((first(b"[]", "number").returncode, first(b"[]", "number").stdout), (0, b""))
         self.assertNotEqual(first(b'[{"id": 7}]', "number").returncode, 0)
 
+    def test_every_element_or_nothing(self):
+        listing = lambda data, field: self.helper("json_list.py", field, input=data)
+        self.assertEqual(listing(b'[{"title": "a"}, {"title": "b"}]', "title").stdout, b"a\nb\n")
+        self.assertEqual((listing(b"[]", "title").returncode, listing(b"[]", "title").stdout), (0, b""))
+        self.assertNotEqual(listing(b'[{"name": "a"}]', "title").returncode, 0)
+
     def test_field_of_standard_input(self):
         body = self.helper("json_field.py", "/dev/stdin", "body", input=b'{"body": "first\\nsecond"}')
         self.assertEqual((body.returncode, body.stdout), (0, b"first\nsecond\n"))
 
+    @staticmethod
+    def workflows():
+        return [(name, (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+                for name in ("track.yml", "support.yml")]
+
     def test_workflow_uses_no_jq_filters(self):
         # gh prints null for the first element of an empty array, which looks like a found item.
-        workflow = (ROOT / ".github/workflows/support.yml").read_text(encoding="utf-8")
-        self.assertNotIn("--jq", workflow)
-        self.assertEqual(workflow.count("| python3 scripts/json_first.py"), 5)
+        for name, workflow in self.workflows():
+            self.assertNotIn("--jq", workflow, name)
+        self.assertEqual(dict(self.workflows())["support.yml"].count("| python3 scripts/json_first.py"), 6)
 
     def test_jobs_that_run_scripts_check_out_first(self):
         # Each job starts on a fresh runner: without actions/checkout there is no scripts/ directory.
-        jobs, current = {}, None
-        for line in (ROOT / ".github/workflows/support.yml").read_text(encoding="utf-8").splitlines():
-            if re.match(r"^  [A-Za-z]+:\s*$", line):
-                current = line.strip().rstrip(":")
-                jobs[current] = [False, False]
-            if current is None:
-                continue
-            jobs[current][0] |= "uses: actions/checkout" in line
-            jobs[current][1] |= "scripts/" in line
-        self.assertEqual([name for name, (checkout, scripts) in jobs.items() if scripts and not checkout], [])
+        for name, workflow in self.workflows():
+            jobs, current = {}, None
+            for line in workflow.splitlines():
+                if re.match(r"^  [A-Za-z]+:\s*$", line):
+                    current = line.strip().rstrip(":")
+                    jobs[current] = [False, False]
+                if current is None:
+                    continue
+                jobs[current][0] |= "uses: actions/checkout" in line
+                jobs[current][1] |= "scripts/" in line
+            self.assertEqual([job for job, (checkout, scripts) in jobs.items() if scripts and not checkout], [], name)
 
 
 class RealArchiveTests(unittest.TestCase):

@@ -31,11 +31,6 @@
       "date": "2026-12-22",
       "note": "A same-version repair from the previously published bundle refreshed the versioned state and support files in place, exercised in the CentOS 7 container."
     },
-    "desktop_acceptance": {
-      "status": "user-confirmed",
-      "date": "2026-12-22",
-      "note": "Confirmed by the user after repairing the real installation with this release: connection and desktop operation work."
-    },
     "host_reboot": {
       "status": "excluded-by-user",
       "date": "2026-10-20",

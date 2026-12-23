@@ -2,6 +2,7 @@
 """Release automation for new ZCode versions.
 
     release_automation.py probe     --asar PATH [--json PATH] [--write-fixture]
+    release_automation.py track     [--handled VERSION]...
     release_automation.py classify  --zcode-version V --work DIR --report PATH [--publish] [--published]
     release_automation.py prepare   --report PATH [--date YYYY-MM-DD] [--output PATH]
     release_automation.py finalize  --report PATH --results PATH [--date YYYY-MM-DD]
@@ -34,6 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SANDBOX = ROOT / "scripts" / "probe_sandbox.js"
 CDN = "https://cdn-zcode.z.ai/zcode/electron/releases"
 GITHUB = "https://github.com/KevinLYW366/zcode-server-centos7"
+# What the Windows x64 desktop is offered on the stable channel (channel 1), and the releases it lists.
+MANIFEST = "https://zcode.z.ai/api/v1/releases/electron/manifest?platform=windows-x86_64&channel=1"
+CHANGELOG = "https://zcode.z.ai/en/changelog"
 SERVER_TARGET = "linux-x64"
 BUNDLE = "zcode-server-centos7-%s-x86_64.tar.gz"
 DIRECTORY = "zcode-server-centos7-%s"
@@ -56,6 +60,7 @@ PROBE_BUILDER = "buildSourceServerProbeCommand"
 PROBE_QUOTE = "quotePosixShellArg"
 PROBE_WRAPPER = "buildPosixShellExecCommand"
 NAME = r"[$A-Za-z_][$0-9A-Za-z_]*"
+VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 LITERAL = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`(?:[^`\\]|\\.|\$\{[^{}]*\})*`")
 FORBIDDEN = re.compile(r"\b(import|require|process|eval|Function|globalThis)\b")
 MAX_SNIPPET = 8192
@@ -262,13 +267,17 @@ def command_probe(args):
 
 # ---------------------------------------------------------------- classification
 
-def fetch_json(url):
+def fetch_text(url):
     try:
         response = urllib.request.urlopen(url, timeout=60)
     except urllib.error.HTTPError as error:
         raise ValueError("%s returned HTTP %d" % (url, error.code))
     with response:
-        return json.loads(response.read().decode("utf-8"))
+        return response.read().decode("utf-8", "replace")
+
+
+def fetch_json(url):
+    return json.loads(fetch_text(url))
 
 
 def download(url, destination, size=None, sha256=None):
@@ -537,7 +546,7 @@ def render_report(report):
 
 def command_classify(args):
     version = args.zcode_version
-    if not re.match(r"^\d+\.\d+\.\d+$", version):
+    if not VERSION.match(version):
         raise ValueError("The ZCode version must look like 4.2.2")
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -599,6 +608,47 @@ def command_classify(args):
         write_text(args.markdown, render_report(report))
     print("ZCode %s: %s, routine=%s" % (version, report["mode"], report["routine"]))
     return 0
+
+
+# ---------------------------------------------------------------- tracking
+
+def manifest_version(text):
+    """Return the version the official update manifest serves to the desktop."""
+    found = re.search(r"^version:[ \t]*(.+?)[ \t]*$", text, re.M)
+    version = found.group(1).strip().strip("'\"") if found else ""
+    if not VERSION.match(version):
+        raise ValueError("The official update manifest names no version")
+    return version
+
+
+def changelog_versions(text):
+    """Return the versions the official changelog lists with their release date."""
+    return set(re.findall(r">(\d+\.\d+\.\d+)</span>\s*<span[^>]*>\s*Released\b", text))
+
+
+def unreleased_versions(root, handled, manifest_url=MANIFEST, changelog_url=CHANGELOG):
+    """Return the ZCode versions to support, oldest first, and whether the changelog was read.
+
+    A version is released when the update manifest serves it or the changelog lists it, so a
+    version superseded between two checks is still supported. The manifest is what the desktop
+    reads; the changelog is markup that may change, and without it only the manifest is tracked.
+    """
+    pinned = load_json(Path(root) / "compatibility.json")["tool_version"]
+    released = [manifest_version(fetch_text(manifest_url))]
+    try:
+        released += changelog_versions(fetch_text(changelog_url))
+    except (ValueError, OSError) as error:
+        print("release_automation: the changelog could not be read: " + str(error), file=sys.stderr)
+    tracked = [version for version in set(released) - set(handled) if version_key(version) > version_key(pinned)]
+    return sorted(tracked, key=version_key), len(released) > 1
+
+
+def command_track(args):
+    versions, changelog_read = unreleased_versions(ROOT, args.handled, args.manifest_url, args.changelog_url)
+    for version in versions:
+        print(version)
+    # The run may continue without the changelog, but a version superseded between two checks can be missed.
+    return 0 if changelog_read else 4
 
 
 # ---------------------------------------------------------------- release preparation
@@ -680,9 +730,6 @@ def pending_validation(meta, date):
         "client_probe_static_verification": pending(),
         "isolated_source_server_integration": pending(),
         "isolated_version_upgrade": pending(),
-        # Every release needs its own confirmation; an earlier one stays in the release's record.
-        "desktop_acceptance": {"status": "not-performed", "date": date,
-                               "note": "Windows desktop acceptance is not part of the automated release gate."},
         "host_reboot": meta["validation"].get("host_reboot", {
             "status": "excluded-by-user", "date": date,
             "note": "The existing exclusion remains in effect; no host reboot is performed."}),
@@ -912,6 +959,14 @@ def main():
     probe.add_argument("--json", help="write the result here instead of stdout")
     probe.add_argument("--write-fixture", action="store_true", help="regenerate " + PROBE_FIXTURE)
     probe.set_defaults(run=command_probe)
+    track = commands.add_parser("track", help="print the released ZCode versions that are not supported, oldest first")
+    track.add_argument("--handled", action="append", default=[], metavar="VERSION",
+                       help="a version that has its tag or an open adaptation issue; repeatable")
+    track.add_argument("--manifest-url", default=MANIFEST,
+                       help="read the update manifest from this URL instead of the official one")
+    track.add_argument("--changelog-url", default=CHANGELOG,
+                       help="read the changelog from this URL instead of the official one")
+    track.set_defaults(run=command_track)
     classify = commands.add_parser("classify", help="compare a ZCode version with the pinned release")
     classify.add_argument("--zcode-version", required=True)
     classify.add_argument("--work", required=True, help="empty directory for downloads and extraction")

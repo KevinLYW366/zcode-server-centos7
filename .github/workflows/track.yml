@@ -1,0 +1,114 @@
+name: Track ZCode
+run-name: Track ZCode
+
+# Runs twice a day and on demand. It lists the ZCode versions that are released and not
+# supported, then starts the Support ZCode workflow for each of them, oldest first and one
+# run at a time: a queued run would start from the commit of its dispatch, and the
+# concurrency group of Support ZCode keeps a single run pending.
+#
+# A version is supported once its tag exists or an issue asks for its manual adaptation.
+# Any other outcome is tried again by the next check. Versions that were never announced
+# are not tracked.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Twice a day, as vscode-server-centos7 does, off the hour when GitHub delays runs least.
+    - cron: "23 8,20 * * *"
+
+# The first automatic release is a dry run, and every check repeats it until this is "false".
+env:
+  GH_TOKEN: ${{ github.token }}
+  DRY_RUN: "true"
+
+# One run at a time: two checks could start the same run twice.
+concurrency:
+  group: track-zcode
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+  issues: write
+
+jobs:
+  track:
+    name: Track
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: List the released ZCode versions that are not supported
+        run: |
+          git ls-remote --tags origin 'refs/tags/v*' | sed -n 's|.*refs/tags/v\([0-9][0-9.]*\)$|\1|p' > handled.txt
+          gh issue list --state open --search "ZCode needs manual adaptation in:title" --json title |
+            python3 scripts/json_list.py title | sed -n 's/^\[BOT\] ZCode \([0-9][0-9.]*\) needs manual adaptation$/\1/p' >> handled.txt
+          handled=()
+          while read -r version; do
+            [ -n "$version" ] || continue
+            handled+=(--handled "$version")
+          done < handled.txt
+          # Exit status 4: the changelog could not be read, and only the update manifest is tracked.
+          status=0
+          python3 scripts/release_automation.py track "${handled[@]}" > versions.txt || status=$?
+          if [ "$status" -eq 4 ]; then
+            echo "::warning::The changelog could not be read; only the update manifest is tracked"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          echo "Released ZCode versions to support: $(wc -l < versions.txt)"
+          # A failed check is over once the sources can be read again.
+          issue=$(gh issue list --search "is:open Tracking ZCode failed in:title" --json number | python3 scripts/json_first.py number)
+          if [ -n "$issue" ]; then
+            gh issue close "$issue"
+          fi
+      - name: Start Support ZCode for each version, oldest first
+        id: start
+        run: |
+          # One run at a time: each release starts from the one before it.
+          running=""
+          for status in in_progress queued pending; do
+            running=$(gh run list --workflow support.yml --status "$status" --limit 1 --json databaseId | python3 scripts/json_first.py databaseId)
+            [ -n "$running" ] && break
+          done
+          if [ -n "$running" ]; then
+            echo "A Support ZCode run is still in progress; the next check continues."
+            exit 0
+          fi
+          while read -r version; do
+            [ -n "$version" ] || continue
+            echo "Starting Support ZCode for ${version}."
+            gh workflow run support.yml --ref main -f zcode_version="$version" -f dry_run="$DRY_RUN"
+            run_id=""
+            for _ in $(seq 1 30); do
+              # The run does not exist yet in the first seconds after the dispatch.
+              for status in queued in_progress; do
+                run_id=$(gh run list --workflow support.yml --event workflow_dispatch --status "$status" --limit 1 --json databaseId | python3 scripts/json_first.py databaseId)
+                [ -n "$run_id" ] && break
+              done
+              [ -n "$run_id" ] && break
+              sleep 10
+            done
+            if [ -z "$run_id" ]; then
+              echo "::error::The Support ZCode run for ${version} did not start"
+              exit 1
+            fi
+            # Support ZCode reports its own failure. Stop here: the next version starts from this one.
+            if ! gh run watch "$run_id" --exit-status; then
+              echo "failed=true" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+          done < versions.txt
+      - name: Report a failed run
+        # Support ZCode reports a failed run of its own.
+        if: ${{ failure() && steps.start.outputs.failed != 'true' }}
+        run: |
+          title="[BOT] Tracking ZCode failed"
+          body="The check stopped before it could start a run for a released version. The next scheduled check tries again.
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          issue=$(gh issue list --search "is:open ${title#"[BOT] "} in:title" --json number | python3 scripts/json_first.py number)
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

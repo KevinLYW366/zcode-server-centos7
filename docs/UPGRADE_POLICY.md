@@ -3,10 +3,10 @@
 This guide covers how a new ZCode version becomes a supported release and how
 users deploy verified releases. The main line follows new ZCode versions: each
 release pins one verified client/server/runtime combination and is identified
-by the ZCode version it supports (Section 6). The manually triggered
-**Support ZCode** workflow produces the releases; a version that is not a
-routine adaptation stops it before anything changes and needs the manual work
-of Section 4.
+by the ZCode version it supports (Section 6). The **Track ZCode** workflow
+checks for released versions that are not supported and starts the **Support
+ZCode** workflow for each of them; a version that is not a routine adaptation
+stops it before anything changes and needs the manual work of Section 4.
 
 ## 1. Current Baseline and Boundaries
 
@@ -34,11 +34,25 @@ Assumptions of the current implementation to review in a new release:
 - Windows desktop acceptance is not performed; a release is gated by the
   automated evidence of Section 5 only.
 
-## 2. Trigger the Workflow
+## 2. Track and Trigger the Workflows
 
-When the desktop announces a version, open **Actions → Support ZCode → Run
-workflow**, enter the ZCode version, and optionally enable **dry run**. The
-desktop packages of that version must be published on the official CDN.
+**Track ZCode** runs twice a day and on demand. It reads the version that the
+official update manifest serves to the Windows x64 desktop on the stable
+channel and adds the versions the changelog lists between the current release
+and that one, so a version superseded between two checks is still supported.
+It starts **Support ZCode** for every version that has neither a tag nor an
+open adaptation issue, oldest first and one run at a time; a failed run is
+tried again by the next check. Versions that were never announced are not
+tracked.
+
+The first automatic release is a dry run: `DRY_RUN` in
+`.github/workflows/track.yml` is `"true"`, and every check repeats the dry run
+of a released version. Set it to `"false"` once a dry run has passed; the next
+check then releases that version and the ones after it.
+
+To support a version by hand, open **Actions → Support ZCode → Run workflow**,
+enter the ZCode version, and optionally enable **dry run**. The desktop
+packages of that version must be published on the official CDN.
 
 | Input | Result |
 |---|---|
@@ -49,12 +63,13 @@ desktop packages of that version must be published on the official CDN.
 | A version that is not routine | An issue with the comparison report; nothing changes |
 | Dry run | Stops after validation; the pull request stays open and nothing is published |
 
-The workflow needs only the built-in `GITHUB_TOKEN` and pushes to `main`, so
-the branch protection rules must allow it. A failure after the pull request
-exists keeps the `bot` branch and the pull request for inspection and opens
-an issue with the run link. Pushing a `v*` tag triggers the release
-workflow; a tag pushed with `GITHUB_TOKEN` triggers nothing, so the workflow
-starts the release workflow itself.
+Both workflows need only the built-in `GITHUB_TOKEN`, and Support ZCode pushes
+to `main`, so the branch protection rules must allow it. A failed run opens
+an issue, which the next successful run closes. A failure after the pull
+request exists keeps the `bot` branch and the pull request for inspection.
+Pushing a `v*` tag triggers the release workflow; a tag pushed with
+`GITHUB_TOKEN` triggers nothing, so the workflow starts the release workflow
+itself.
 
 ## 3. What the Workflow Checks
 
@@ -166,12 +181,8 @@ needs its failure recovery paths verified.
 
 `compatibility.json` records the scope: `validation` holds one entry per
 check with its status and date, and `verified_zcode_versions` the versions
-with passed evidence. `desktop_acceptance` is `not-performed` after a
-workflow release; when the user confirms desktop acceptance, change it to
-`user-confirmed` with the date and record the result in
-`docs/VALIDATION.md`. The next release starts from `not-performed` again.
-These checks cover neither Windows desktop operation nor host reboot
-recovery, and an exclusion does not establish verification.
+with passed evidence. These checks cover neither Windows desktop operation
+nor host reboot recovery, and an exclusion does not establish verification.
 
 ## 6. Versioning and Release
 
@@ -255,5 +266,5 @@ and excluded items.
 - [ ] Compare the desktop packages, the probe and its wrapper, the manifest, ELF files, ABI, the installation protocol, and migration needs; classify the changes and justify runtime reuse.
 - [ ] Make the minimum adaptation and update the identities and tests without inheriting previous passing results.
 - [ ] Pass syntax checks, unit tests, ShellCheck, and the CentOS 7 integration checks including upgrade, failure recovery, and explicit repair; state which version-skipping upgrades are unverified.
-- [ ] Record `desktop_acceptance` and disclose the unverified areas: desktop operation and host reboot.
+- [ ] Disclose the unverified areas: desktop operation and host reboot.
 - [ ] Synchronize the metadata, release notes, validation record, and bundle contents and verify the hashes; after deployment, keep the recovery material and check state and connectivity.
