@@ -16,10 +16,10 @@ on:
     # Twice a day, as vscode-server-centos7 does, off the hour when GitHub delays runs least.
     - cron: "23 8,20 * * *"
 
-# The first automatic release is a dry run, and every check repeats it until this is "false".
+# While this is "true", every check stops after the validation of the release it starts.
 env:
   GH_TOKEN: ${{ github.token }}
-  DRY_RUN: "true"
+  DRY_RUN: "false"
 
 # One run at a time: two checks could start the same run twice.
 concurrency:

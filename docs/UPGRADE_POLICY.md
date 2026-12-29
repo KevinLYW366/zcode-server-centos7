@@ -45,10 +45,9 @@ open adaptation issue, oldest first and one run at a time; a failed run is
 tried again by the next check. Versions that were never announced are not
 tracked.
 
-The first automatic release is a dry run: `DRY_RUN` in
-`.github/workflows/track.yml` is `"true"`, and every check repeats the dry run
-of a released version. Set it to `"false"` once a dry run has passed; the next
-check then releases that version and the ones after it.
+While `DRY_RUN` in `.github/workflows/track.yml` is `"true"`, every check
+stops after the validation of the release it starts; set it to `"false"` to
+let the checks merge and publish as well.
 
 To support a version by hand, open **Actions → Support ZCode → Run workflow**,
 enter the ZCode version, and optionally enable **dry run**. The desktop
