@@ -1,44 +1,42 @@
 {
   "schema_version": 3,
   "tool_version": "4.2.3",
-  "status": "candidate",
+  "status": "stable",
   "model": "source-server-ssh-probe",
   "candidate_zcode_versions": [
     "4.2.3"
   ],
-  "verified_zcode_versions": [],
+  "verified_zcode_versions": [
+    "4.2.3"
+  ],
   "previous_release": {
-    "tag": "v4.2.1",
-    "zcode": "4.2.1",
-    "bundle": "zcode-server-centos7-4.2.1-x86_64.tar.gz",
-    "directory": "zcode-server-centos7-4.2.1"
+    "tag": "v4.2.3",
+    "zcode": "4.2.3",
+    "bundle": "zcode-server-centos7-4.2.3-x86_64.tar.gz",
+    "directory": "zcode-server-centos7-4.2.3"
   },
   "validation": {
     "client_probe_static_verification": {
-      "status": "pending",
+      "status": "passed",
       "date": "2026-12-29",
-      "note": "Filled by the release pipeline after validation."
+      "note": "The probe fixture is the exact command built by buildSourceServerProbeCommand in the desktop Host bundle, extracted statically from the official ZCode 4.2.3 Windows x64 installer (package SHA-256 fe65ff3e58e2b19365070d63a72464a5433c5d458062268c73bbcf0f0b98e65e, app.asar SHA-256 b83a5db503fbb398f15e8aa01784c5a2dadbef0c7cce8afcacae1415f9165c8f) and the Linux x64 rpm (package SHA-256 04fc1880e1babf9d4e8f3597671869332b03c54913b34f17ebab0d19d15293af), which build the same command. It is identical to the previous fixture (1682 characters). The client warns about a glibc older than 2.28."
     },
     "isolated_source_server_integration": {
-      "status": "pending",
+      "status": "passed",
       "date": "2026-12-29",
-      "note": "Filled by the release pipeline after validation."
+      "note": "CentOS 7 container on kernel 7.0.0-1024-azure (GitHub-hosted Linux 20261214.36.1): fresh install, repeated install, the exact SSH probe and wrapper, corruption fallback, daemon handshake, rollback, recovery and uninstall."
     },
     "isolated_version_upgrade": {
-      "status": "pending",
+      "status": "passed",
       "date": "2026-12-29",
-      "note": "Filled by the release pipeline after validation."
+      "note": "A real upgrade from release v4.2.1 with ZCode 4.2.1, including rollback after an injected post-activation fault. Exercised in the CentOS 7 container with the previous published release bundle."
     },
     "host_reboot": {
       "status": "excluded-by-user",
       "date": "2026-10-20",
       "note": "The existing exclusion remains in effect; no host reboot is performed."
     },
-    "pending": [
-      "client_probe_static_verification",
-      "isolated_source_server_integration",
-      "isolated_version_upgrade"
-    ]
+    "pending": []
   },
   "client": {
     "os": "windows",
