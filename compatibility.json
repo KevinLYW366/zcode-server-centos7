@@ -1,14 +1,12 @@
 {
   "schema_version": 3,
-  "tool_version": "4.2.3",
-  "status": "stable",
+  "tool_version": "4.2.4",
+  "status": "candidate",
   "model": "source-server-ssh-probe",
   "candidate_zcode_versions": [
-    "4.2.3"
+    "4.2.4"
   ],
-  "verified_zcode_versions": [
-    "4.2.3"
-  ],
+  "verified_zcode_versions": [],
   "previous_release": {
     "tag": "v4.2.3",
     "zcode": "4.2.3",
@@ -17,36 +15,40 @@
   },
   "validation": {
     "client_probe_static_verification": {
-      "status": "passed",
-      "date": "2026-12-29",
-      "note": "The probe fixture is the exact command built by buildSourceServerProbeCommand in the desktop Host bundle, extracted statically from the official ZCode 4.2.3 Windows x64 installer (package SHA-256 fe65ff3e58e2b19365070d63a72464a5433c5d458062268c73bbcf0f0b98e65e, app.asar SHA-256 b83a5db503fbb398f15e8aa01784c5a2dadbef0c7cce8afcacae1415f9165c8f) and the Linux x64 rpm (package SHA-256 04fc1880e1babf9d4e8f3597671869332b03c54913b34f17ebab0d19d15293af), which build the same command. It is identical to the previous fixture (1682 characters). The client warns about a glibc older than 2.28."
+      "status": "pending",
+      "date": "2026-12-30",
+      "note": "Filled by the release pipeline after validation."
     },
     "isolated_source_server_integration": {
-      "status": "passed",
-      "date": "2026-12-29",
-      "note": "CentOS 7 container on kernel 7.0.0-1024-azure (GitHub-hosted Linux 20261214.36.1): fresh install, repeated install, the exact SSH probe and wrapper, corruption fallback, daemon handshake, rollback, recovery and uninstall."
+      "status": "pending",
+      "date": "2026-12-30",
+      "note": "Filled by the release pipeline after validation."
     },
     "isolated_version_upgrade": {
-      "status": "passed",
-      "date": "2026-12-29",
-      "note": "A real upgrade from release v4.2.1 with ZCode 4.2.1, including rollback after an injected post-activation fault. Exercised in the CentOS 7 container with the previous published release bundle."
+      "status": "pending",
+      "date": "2026-12-30",
+      "note": "Filled by the release pipeline after validation."
     },
     "host_reboot": {
       "status": "excluded-by-user",
       "date": "2026-10-20",
       "note": "The existing exclusion remains in effect; no host reboot is performed."
     },
-    "pending": []
+    "pending": [
+      "client_probe_static_verification",
+      "isolated_source_server_integration",
+      "isolated_version_upgrade"
+    ]
   },
   "client": {
     "os": "windows",
     "arch": "x64",
-    "version": "4.2.3",
+    "version": "4.2.4",
     "build": null,
-    "host_bundle_sha256": "b83a5db503fbb398f15e8aa01784c5a2dadbef0c7cce8afcacae1415f9165c8f",
+    "host_bundle_sha256": "5fb193e313783182c77cf826fd2a01915ae8f1db72b83a6c68f74fb3cc30fd6d",
     "desktop_package": {
-      "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.3/windows-x64/ZCode-4.2.3-win-x64.exe",
-      "sha256": "fe65ff3e58e2b19365070d63a72464a5433c5d458062268c73bbcf0f0b98e65e"
+      "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.4/windows-x64/ZCode-4.2.4-win-x64.exe",
+      "sha256": "54c0e4e4a2b0d228bd8eb4cde2f219b83c00fdc50617f4ceba9c759169885ab6"
     }
   },
   "remote": {
@@ -56,11 +58,11 @@
     "minimum_kernel": "3.10"
   },
   "source_server": {
-    "version": "4.2.3",
+    "version": "4.2.4",
     "target": "linux-x64",
-    "size_bytes": 92955163,
-    "sha256": "31a7210a5ef900bd7c62eb7a05c82cfaa13cbc6bb31d7d4ffc2a7288b6d56a1c",
-    "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.3/zcode-server-linux-x64.tar.gz",
+    "size_bytes": 92962034,
+    "sha256": "3a1cd062dc319568806c7b5173ffbdde52cc98e332b4a7726f49f311cb8abf44",
+    "url": "https://cdn-zcode.z.ai/zcode/electron/releases/4.2.4/zcode-server-linux-x64.tar.gz",
     "executables": {
       "runtime/node": "8142d37c6f2f372ef040419e7a111a6baf17df89f8078d02447d6c639ae20c1d",
       "runtime/tools/bfs/bfs": "ffbcf14adc40645c2679434d137c8a2537fe8ffe826a62c5c95622c2de02c610",
@@ -68,9 +70,9 @@
     }
   },
   "limitations": [
-    "Pin the desktop to ZCode 4.2.3; the probe cannot identify the client version.",
+    "Pin the desktop to ZCode 4.2.4; the probe cannot identify the client version.",
     "Preinstall and update using the remote helper, not the desktop installer.",
-    "The probe fixture is the exact command built by the official ZCode 4.2.3 desktop packages and is identical to the previous fixture. The client warns about a glibc older than 2.28.",
+    "The probe fixture is the exact command built by the official ZCode 4.2.4 desktop packages and is identical to the previous fixture. The client warns about a glibc older than 2.28.",
     "Other ZCode versions need the release tagged with that version.",
     "Host reboot was not tested and was explicitly excluded by the user; no reboot recovery guarantee is claimed."
   ],
