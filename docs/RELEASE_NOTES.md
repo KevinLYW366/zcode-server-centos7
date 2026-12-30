@@ -4,6 +4,6 @@ Windows x64 ZCode 4.2.4 over SSH to CentOS 7 x86-64, with the bundled private ru
 
 Download `zcode-server-centos7-4.2.4-x86_64.tar.gz` (+ `.sha256`) and follow the [installation guide](https://github.com/KevinLYW366/zcode-server-centos7/blob/v4.2.4/README.md#quick-start). To upgrade an existing installation, see [upgrade or repair](https://github.com/KevinLYW366/zcode-server-centos7/blob/v4.2.4/README.md#upgrade-and-maintenance).
 
-Automated verification is pending in the release pipeline.
+Automated verification passed on 2026-12-30: the SSH probe extracted statically from the official ZCode 4.2.4 Windows installer and Linux rpm, the integration suite in a CentOS 7 container, and an upgrade from the previous published release. Windows desktop acceptance is not part of the automated checks.
 
 Details: [validation record](https://github.com/KevinLYW366/zcode-server-centos7/blob/v4.2.4/docs/VALIDATION.md) · [upgrade policy](https://github.com/KevinLYW366/zcode-server-centos7/blob/v4.2.4/docs/UPGRADE_POLICY.md). Other ZCode versions: use the release tagged with that version under [releases](https://github.com/KevinLYW366/zcode-server-centos7/releases).

@@ -22,6 +22,11 @@ A file-by-file comparison with the official 4.2.3 archive found:
 - `manifest.json` keeps the 22.16.0 Node version and the component shape. `ZCODE_MIN_COMPATIBLE_VERSION` is "4.2.4"; the option markers used by the helper keep their counts (--allow-downgrade 1, --daemon 4, --from-archive 2, --json 2, --prepare-credentials 1, --server-root 7).
 - Files: 0 added, 0 removed, 11 changed in place; none of them is an ELF file. No server-side behavior change was required in `src/source_server.py`; the release pins the new identities.
 
-## Validation
+Automated checks passed on 2026-12-30. They ran on the runner and, except for ShellCheck, again in a centos:7 container on kernel `7.0.0-1021-aws` (GitHub-hosted Linux 20261214.36.1):
 
-Pending: filled in by the release pipeline after the CentOS 7 container integration.
+- Syntax checks, CLI regressions, all the Python unit tests and ShellCheck.
+- The integration suite with the official 4.2.4 archive in a temporary HOME: fresh and repeated installation, repair, the exact SSH probe and its fallback, daemon handshake, rollback and recovery, and uninstall.
+- A real upgrade from release v4.2.3 with ZCode 4.2.3, including rollback after an injected post-activation fault.
+
+The release bundle is built from the merged commit by the release workflow.
+Windows desktop acceptance and host reboot recovery are not part of the automated checks.
